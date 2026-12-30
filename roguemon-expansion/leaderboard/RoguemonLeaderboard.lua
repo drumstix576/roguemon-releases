@@ -17,10 +17,6 @@ self.ROMInfo = {
   seed = nil,
 }
 
-self.BadgeInfo = {
-  badgesCollected = 0
-}
-
 self.UserInfo = {
   username = nil,
   secret = nil,
@@ -35,9 +31,9 @@ self.UserInfo = {
 self.disabled = false
 
 -- Deferred DQ for a rewind the tracker itself performs (Time Machine restore,
--- Game Over "Retry battle", crash recovery). Set by
--- confirmStateRestoreWillEndRun once the player consents, drained by the next
--- checkForFrameSkip poll.
+-- Game Over "Retry battle", crash recovery): false, or the terminate reason to
+-- send. Set by confirmStateRestoreWillEndRun once the player consents, drained
+-- by the next checkForFrameSkip poll.
 --
 -- The publish CANNOT happen at consent time: the ROM's tracker command queue
 -- (gRoguemonTrackerData) and FLAG_ROGUEMON_LEADERBOARD_RUN_ENDED both live in
@@ -46,6 +42,10 @@ self.disabled = false
 -- frames) lands the enqueue on the restored state instead. It doubles as the
 -- suppression latch for the frame-continuity check, so a rewind the player
 -- already consented to is not also reported as an unexplained savestate load.
+--
+-- The latch is also written to a file (FileIO.savePendingDq), because a
+-- tracker reload between the consent and the poll would otherwise drop it and
+-- leave the run open. init reloads it for the same ROM uid.
 self.pendingRewindDq = false
 
 local FileIO    = self.FileIOManager
@@ -118,6 +118,8 @@ function self.init()
   end
   FileIO.handshakeUploader()
 
+  self.pendingRewindDq = FileIO.loadPendingDq(self.ROMInfo.uid)
+
   client.enablerewind(false) -- force disable rewind at startup to prevent accidents. restore on win/loss.
 end
 
@@ -134,8 +136,9 @@ end
 --
 -- `actionCode` is the LeaderboardEventAction enum (matches battler byte on
 -- the bus): 0 = battle_started, 1 = battle_completed, 2 = full_clear,
--- 3 = win, 4 = loss. `currentTrainer` is the active trainer ID (0 if none).
-function self.onRomEvent(actionCode, currentTrainer)
+-- 3 = win, 4 = loss. The rest of the event, the trainer included, is read from
+-- the signed beacon.
+function self.onRomEvent(actionCode)
   if not isActive() then return end
 
   -- Persisted-state gate: the toggle-moment prompts (Open Book DQ, leaderboard
@@ -147,14 +150,10 @@ function self.onRomEvent(actionCode, currentTrainer)
   -- idempotent if `onRomEvent` is called multiple times before the ROM
   -- processes the queued command.
   if Options["Open Book Play Mode"] == true and not isRunEndedOnLeaderboard() then
-    Roguemon.TrackerCommandManager.endRunOnLeaderboard()
+    Roguemon.TrackerCommandManager.endRunOnLeaderboard("open_book")
   end
 
-  -- Refresh badge count for the wire payload. Run-end actions re-enable
-  -- rewind so the player can navigate save menus / replay.
-  self.BadgeInfo.badgesCollected = GameState.getBadgeCount() or 0
-
-  self.RunScoreProcessor.collectAndWriteRunData(actionCode, currentTrainer or 0)
+  self.RunScoreProcessor.collectAndWriteRunData(actionCode)
 
   -- 3 = win, 4 = loss → run is over, re-enable rewind for menu nav.
   if actionCode == 3 or actionCode == 4 then
@@ -184,9 +183,11 @@ function self.checkForFrameSkip()
   -- state from a fresh session (frames jump forward, not back), and the undo
   -- returns to a state where the ROM flag was still clear.
   if self.pendingRewindDq then
+    local reason = self.pendingRewindDq
     self.pendingRewindDq = false
+    FileIO.clearPendingDq()
     if isActive() then
-      Roguemon.TrackerCommandManager.endRunOnLeaderboard()
+      Roguemon.TrackerCommandManager.endRunOnLeaderboard(reason)
     end
     return
   end
@@ -203,7 +204,7 @@ function self.checkForFrameSkip()
   if isRunEndedOnLeaderboard() then return end
 
   self.LeaderboardUtils.addPopup("A savestate has been loaded, or the game has been rewound.\nDoing either is disallowed while using the leaderboard, and as a result your current run has been ended (only on the leaderboard, you may continue to play).")
-  Roguemon.TrackerCommandManager.endRunOnLeaderboard()
+  Roguemon.TrackerCommandManager.endRunOnLeaderboard("savestate")
 end
 
 -- Modal yes/no caution. `title` is the form's title bar; `lines` is up to
@@ -255,7 +256,7 @@ function self.confirmLogViewWillEndRun()
     "but the run will no longer count.",
   }, "View log (end run)")
   if not confirmed then return false end
-  Roguemon.TrackerCommandManager.endRunOnLeaderboard()
+  Roguemon.TrackerCommandManager.endRunOnLeaderboard("log_view")
   return true
 end
 
@@ -273,7 +274,7 @@ function self.confirmOpenBookWillEndRun()
     "but the run will no longer count.",
   }, "Enable Open Book (end run)")
   if not confirmed then return false end
-  Roguemon.TrackerCommandManager.endRunOnLeaderboard()
+  Roguemon.TrackerCommandManager.endRunOnLeaderboard("open_book")
   return true
 end
 
@@ -284,13 +285,17 @@ end
 -- END_RUN_LEADERBOARD handler.
 --
 -- `actionLabel` names the action in the first message line; `confirmLabel` is
--- the affirmative button's text. Returns true if the rewind may proceed.
+-- the affirmative button's text; `reason` is the terminate reason sent with
+-- the DQ (battle_retry, time_machine or crash_recovery). Returns true if the
+-- rewind may proceed.
 --
 -- Unlike the seed-reveal gates the publish is deferred rather than immediate,
 -- because the restore would rewind it away; see `pendingRewindDq`. The latch is
 -- armed even when the run is already retired, because the restore can put the
 -- ROM back into a state where its run-ended flag is clear.
-function self.confirmStateRestoreWillEndRun(actionLabel, confirmLabel)
+function self.confirmStateRestoreWillEndRun(actionLabel, confirmLabel, reason)
+  assert(self.LeaderboardBeacon.TERMINATE_REASON_CODES[reason] ~= nil,
+    "[Leaderboard] Unknown terminate reason " .. tostring(reason))
   if not isActive() then return true end
   if needsEndRunConsent() then
     local confirmed = confirmDialog("End run on leaderboard?", {
@@ -300,7 +305,8 @@ function self.confirmStateRestoreWillEndRun(actionLabel, confirmLabel)
     }, confirmLabel)
     if not confirmed then return false end
   end
-  self.pendingRewindDq = true
+  self.pendingRewindDq = reason
+  FileIO.savePendingDq(self.ROMInfo.uid, reason)
   return true
 end
 

@@ -48,6 +48,7 @@ local OPTION_DEFS = {
     { key = "Opt-out of Beta Release",  default = false },
     { key = "Display prizes on screen", default = true,  pageBreak = true },
     { key = "Display small prizes",     default = false, parent = "Display prizes on screen" },
+    { key = "Display translucent prizes", default = false, parent = "Display prizes on screen" },
     { key = "Mask Gym TM names",        valueGetter = readMaskTmNames, valueSetter = writeMaskTmNames },
     { key = "Pixel-art icon shadows",   default = true },
 }

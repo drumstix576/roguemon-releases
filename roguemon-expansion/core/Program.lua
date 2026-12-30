@@ -555,6 +555,11 @@ function self.readTrainerGameData(trainerId)
 end
 
 function self.updatePokemonTeams()
+    -- Sharing is Caring reads each battler's moves and party index, which the
+    -- battle AI overwrites while it is trying out battlers.
+    if Roguemon.Core.Battle.isAiThinking() then
+        return
+    end
     if not Tracker.Data.isNewGame and Program.GameData.PlayerTeam[1] == nil then
         Tracker.Data.isNewGame = true
     end
@@ -632,7 +637,12 @@ function self.updatePokemonTeams()
 end
 
 function self.isInEvolutionScene()
-    local evoInfo = GameSettings.sEvoStruct
+    -- sEvoStruct is the address of sEvoStructPtr, a pointer to the EvoInfo the
+    -- scene allocates; NULL before the first evolution of the session.
+    local evoInfo = Memory.readdword(GameSettings.sEvoStruct)
+    if evoInfo == 0 then
+        return self.isEvolutionDisplayPending()
+    end
     local taskID = Memory.readbyte(evoInfo + Program.Addresses.offsetEvoInfoTaskId)
 
     -- only 16 tasks possible max in gTasks

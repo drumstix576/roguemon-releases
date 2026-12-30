@@ -412,7 +412,7 @@ function LogManager.parseRoutes(logLines)
 
     local headerIndex = 0
     while true do
-        local addr = headerPtr + (headerIndex * 0x18)  -- sizeof(WildPokemonHeader) = 24
+        local addr = headerPtr + (headerIndex * GameSettings.wildMonHeaderSize)
         local mapGroup = Memory.readbyte(addr + 0x00)
         local mapNum = Memory.readbyte(addr + 0x01)
         if mapGroup == 0xFF and mapNum == 0xFF then break end

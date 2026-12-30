@@ -34,6 +34,11 @@ local function buildCommandManager(capture)
             capture.arg2 = arg2
             return true
         end,
+        endRunOnLeaderboard = function(reason)
+            capture.endRunReasons = capture.endRunReasons or {}
+            table.insert(capture.endRunReasons, reason)
+            return true
+        end,
     }
 end
 
@@ -87,6 +92,7 @@ local function testEquipItemResolvesName()
 
         assert(capture.cmd == 3, "Expected EQUIP_ITEM command")
         assert(capture.arg1 == 21, "Expected resolved item id")
+        assert(capture.arg2 == GameSettings.trackerCmdApiOrigin, "Expected the API origin marker")
     end)
     return true
 end
@@ -140,6 +146,7 @@ local function testGrantItemUsesQuantity()
         assert(capture.cmd == 6, "Expected GRANT_ITEM command")
         assert(capture.arg0 == 14, "Expected resolved item id")
         assert(capture.arg1 == 3, "Expected quantity")
+        assert(capture.arg2 == GameSettings.trackerCmdApiOrigin, "Expected the API origin marker")
     end)
     return true
 end
@@ -157,6 +164,43 @@ local function testSetMusicEnqueues()
 
         assert(capture.cmd == 7, "Expected SET_MUSIC command")
         assert(capture.arg0 == 347, "Expected song id")
+        assert(capture.endRunReasons == nil, "setMusic does not modify the run")
+    end)
+    return true
+end
+
+-- Every run-modifying call ends the run on the leaderboard, wherever it was
+-- called from, including setPCDisabled, which enqueues no command.
+local function testRunModifyingCallsEndRun()
+    withRestores(function(stubGlobal)
+        local capture = {}
+        local extensionDir = Roguemon.extensionDir
+        local Api = dofile(extensionDir .. "Api.lua")
+
+        stubGlobal("Utils", { printDebug = function() end })
+        stubGlobal("print", function() end)
+        stubGlobal("Roguemon", {
+            TrackerCommandManager = buildCommandManager(capture),
+            Core = { Utils = { setGameFlag = function() end, clearGameFlag = function() end } },
+        })
+        stubGlobal("Resources", { Game = {
+            MoveNames = { [33] = "Tackle" },
+            ItemNames = { [21] = "Potion" },
+        } })
+
+        Api.setLevel(25)
+        Api.learnMove("Tackle")
+        Api.equipItem("Potion")
+        Api.setNature("Atk", "SpDef")
+        Api.toggleAbility()
+        Api.giveItem("Potion", 1)
+        Api.setPCDisabled(true)
+
+        assert(#capture.endRunReasons == 7,
+            string.format("Expected 7 end-run requests, got %d", #capture.endRunReasons))
+        for _, reason in ipairs(capture.endRunReasons) do
+            assert(reason == "api", "Expected terminate reason api, got " .. tostring(reason))
+        end
     end)
     return true
 end
@@ -170,6 +214,7 @@ function ApiTests.run()
         { name = "api toggleAbility enqueues", fn = testToggleAbilityEnqueues },
         { name = "api giveItem quantity", fn = testGrantItemUsesQuantity },
         { name = "api setMusic enqueues", fn = testSetMusicEnqueues },
+        { name = "api run-modifying calls end the run", fn = testRunModifyingCallsEndRun },
     }
 
     local ok = true

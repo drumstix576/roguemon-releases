@@ -6,6 +6,7 @@ local eventsPath = leaderboardPath .. "events" .. FileManager.slash
 local eventUploaderSourcePath = eventsPath .. "EventUploader.cs"
 local uploaderDllPath = eventsPath .. "RoguemonEventUploader.dll"
 local logsPath = eventsPath .. "logs" .. FileManager.slash
+local pendingDqFilePath = leaderboardPath .. "roguemon_leaderboard_pending_dq.txt"
 
 local CSC_PATH = [[C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe]]
 local IS_WINDOWS = FileManager.slash == "\\"
@@ -54,6 +55,37 @@ function self.loadUserInfo()
 
   file:close()
   return username, secret, deviceToken
+end
+
+-- The deferred DQ of a consented tracker rewind (RoguemonLeaderboard's
+-- pendingRewindDq), kept on disk so a tracker reload before the next poll
+-- does not drop it. One line: "<rom uid> <terminate reason>".
+function self.savePendingDq(uid, reason)
+  local file = assert(io.open(pendingDqFilePath, "w"))
+  file:write(tostring(uid) .. " " .. reason .. "\n")
+  file:close()
+end
+
+-- The saved reason if one is pending for this ROM uid, else false. A file
+-- left by another run is stale and removed.
+function self.loadPendingDq(uid)
+  local file = io.open(pendingDqFilePath, "r")
+  if not file then return false end
+  local line = file:read("l")
+  file:close()
+  local savedUid, reason = (line or ""):match("^(%S+) (%S+)$")
+  if savedUid ~= tostring(uid) then
+    self.clearPendingDq()
+    return false
+  end
+  return reason
+end
+
+function self.clearPendingDq()
+  local file = io.open(pendingDqFilePath, "r")
+  if not file then return end
+  file:close()
+  assert(os.remove(pendingDqFilePath))
 end
 
 -- Recompile RoguemonEventUploader.dll from EventUploader.cs using the stock

@@ -42,6 +42,12 @@ local function RoguemonExpansionExtension()
     -- Alpha channel in roguemon-ironmonextension, shared with Emerald (UpdateChecker).
     self.releaseTagPrefix = ""
     self.alphaBranch = "alpha"
+
+    --- Whether a ROM version string marks an unreleased working-copy build:
+    --- "dev", which the ROM and release Makefiles stamp without a VERSION.
+    function self.isWorkingCopyVersion(version)
+        return version == "dev"
+    end
     self.Paths = {
         ROGUEMON_ROM              = self.extensionDir .. "roguemon_split.gba",
         ROGUEMON_UNRAND_ROM       = self.extensionDir .. "roguemon_split_unrandomized.gba",
@@ -205,6 +211,8 @@ local function RoguemonExpansionExtension()
     self.Core.Memory       = safeLoad(corePath .. "Memory.lua")
     self.Core.Graphics     = safeLoad(corePath .. "Graphics.lua")
     self.Core.Drawing      = safeLoad(corePath .. "Drawing.lua")
+    -- Per-battler volatile bit layout, generated from the ROM's struct Volatiles.
+    self.Core.VolatileLayout = safeLoad(corePath .. "VolatileLayout.lua")
     self.Core.BattleScreen = safeLoad(corePath .. "BattleDetailsScreen.lua")
     self.Core.TrackerAPI   = safeLoad(corePath .. "TrackerAPI.lua")
     self.Core.Pickle       = safeLoad(corePath .. "Pickle.lua")
@@ -263,6 +271,7 @@ local function RoguemonExpansionExtension()
     self.StatsEditor       = safeLoad(managersPath .. "StatsEditor.lua")
     self.SeedShare         = safeLoad(managersPath .. "SeedShare.lua")
     self.UpdateChecker     = safeLoad(managersPath .. "UpdateChecker.lua")
+    self.BugReportManager  = safeLoad(managersPath .. "BugReportManager.lua")
 
     -- ROM patching (vanilla FireRed detection + BPS apply)
     self.RomPatcher        = safeLoad(managersPath .. "RomPatcher.lua")
@@ -278,6 +287,7 @@ local function RoguemonExpansionExtension()
     -- Lazy-load screens on first access to avoid ~230ms of dofile() at startup
     local screenFiles = {
         RewardScreen = "RewardScreen.lua",
+        BallMasterScreen = "BallMasterScreen.lua",
         PrizeChoiceScreen = "PrizeChoiceScreen.lua",
         PotionInvestmentScreen = "PotionInvestmentScreen.lua",
         NotificationScreen = "NotificationScreen.lua",
@@ -739,7 +749,12 @@ local function RoguemonExpansionExtension()
         end, 1, true)
 
         GameSettings.gameFlagsOffset = Memory.readword(GameSettings.sGFRomHeader + 0x50)
-        GameSettings.badgeOffset = GameSettings.gameFlagsOffset + 0x104
+        -- Fishing rods: the core maps vanilla rod item ids to encounter areas.
+        RouteData.Rods = {
+            [GameSettings.itemOldRod] = RouteData.EncounterArea.OLDROD,
+            [GameSettings.itemGoodRod] = RouteData.EncounterArea.GOODROD,
+            [GameSettings.itemSuperRod] = RouteData.EncounterArea.SUPERROD,
+        }
         GameSettings.abilityNameLength = 18
         GameSettings.moveInfoTypeShift = 0
         GameSettings.moveInfoCategoryShift = 5
@@ -969,8 +984,8 @@ local function RoguemonExpansionExtension()
         -- point before restoring; the Game Over screen dismisses itself first).
         -- Looked up late so a dev module reload can't leave these wrappers
         -- calling into (and latching state on) a discarded Leaderboard table.
-        local function mayRestore(actionLabel, confirmLabel)
-            return self.Leaderboard.confirmStateRestoreWillEndRun(actionLabel, confirmLabel)
+        local function mayRestore(actionLabel, confirmLabel, reason)
+            return self.Leaderboard.confirmStateRestoreWillEndRun(actionLabel, confirmLabel, reason)
         end
 
         local retryBattleBtn = GameOverScreen.Buttons and GameOverScreen.Buttons.RetryBattle
@@ -982,7 +997,7 @@ local function RoguemonExpansionExtension()
             retryBattleBtn.onClick = self.tagWrapper(function(btn)
                 -- The button arms on the first click and acts on the second;
                 -- only the acting click loads the battle-start savestate.
-                if btn.confirmAction and not mayRestore("Retrying this battle", "Retry battle (end run)") then
+                if btn.confirmAction and not mayRestore("Retrying this battle", "Retry battle (end run)", "battle_retry") then
                     btn.confirmAction = false
                     btn.textColor = "Lower box text"
                     Program.redraw(true)
@@ -1008,7 +1023,7 @@ local function RoguemonExpansionExtension()
                     button.onClick = self.tagWrapper(function(btn)
                         -- Same two-stage confirm as Retry Battle: the first
                         -- click only arms `confirmedRestore`.
-                        if btn.confirmedRestore and not mayRestore("Restoring an earlier point in time", "Restore (end run)") then
+                        if btn.confirmedRestore and not mayRestore("Restoring an earlier point in time", "Restore (end run)", "time_machine") then
                             btn.confirmedRestore = false
                             btn:updateSelf()
                             Program.redraw(true)
@@ -1030,7 +1045,7 @@ local function RoguemonExpansionExtension()
                 CrashRecoveryScreen.recoverSave
             )
             CrashRecoveryScreen.recoverSave = self.tagWrapper(function(...)
-                if not mayRestore("Recovering a backup save", "Recover save (end run)") then return end
+                if not mayRestore("Recovering a backup save", "Recover save (end run)", "crash_recovery") then return end
                 return originalRecoverSave(...)
             end, "CrashRecoveryScreen.recoverSave", originalRecoverSave)
 
@@ -1039,7 +1054,7 @@ local function RoguemonExpansionExtension()
                 CrashRecoveryScreen.undoRecoverSave
             )
             CrashRecoveryScreen.undoRecoverSave = self.tagWrapper(function(...)
-                if not mayRestore("Undoing the save recovery", "Undo recovery (end run)") then return end
+                if not mayRestore("Undoing the save recovery", "Undo recovery (end run)", "crash_recovery") then return end
                 return originalUndoRecoverSave(...)
             end, "CrashRecoveryScreen.undoRecoverSave", originalUndoRecoverSave)
         end

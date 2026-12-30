@@ -84,6 +84,12 @@ function self.use()
         Utils.printDebug("[WARN] Pocket Sand can only be used in battle")
         return false
     end
+    -- The foe's AI is trying out battlers in gBattleMons and restores it when
+    -- done, which would undo this write.
+    if Roguemon.Core.Battle.isAiThinking() then
+        Utils.printDebug("[WARN] Pocket Sand waits for the foe's AI")
+        return false
+    end
 
     if not setEnemyAccuracyStage(0) then
         Utils.printDebug("[WARN] Pocket Sand failed to update accuracy")

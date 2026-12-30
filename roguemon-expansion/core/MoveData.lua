@@ -145,17 +145,11 @@ function self.readMoveInfoFromMemory(moveId, enhancedDescPtrs, bulkBuf, bulkMove
         enhancedDescPtr = self.readEnhancedDescriptionPtr(moveId)
     end
 
-    -- Read move flags for ability+move synergy checks (punchingMove, bitingMove, etc.)
-    -- offsetBattleMoveFlags points to the byte containing makesContact (bit 6)
-    -- within the bitfield word starting at the priority/strikeCount byte.
-    --   byte+0 bit 6: makesContact, bit 7: ignoresProtect
-    --   byte+1 bit 3: punchingMove, bit 4: bitingMove, bit 5: pulseMove, bit 6: soundMove
-    --   byte+2 bit 3: slicingMove
-    local flagsOffset = GameSettings.offsetBattleMoveFlags
-    local flagByte0 = flagsOffset and b(buf, flagsOffset) or 0
-    local flagByte1 = flagsOffset and b(buf, flagsOffset + 1) or 0
-    local flagByte2 = flagsOffset and b(buf, flagsOffset + 2) or 0
-    local makesContact = Utils.getbits(flagByte0, 6, 1) == 1
+    -- Move flags (contact, and punchingMove, bitingMove, etc. for ability+move
+    -- synergy checks) are bits of the u32 bit-field unit at moveInfoPriorityOffset;
+    -- the ROM publishes each flag's bit index.
+    local flagWord = d(buf, GameSettings.moveInfoPriorityOffset)
+    local function flag(bit) return (flagWord >> bit) & 1 == 1 end
 
     local move = {
         power = tostring(movePower),
@@ -166,12 +160,12 @@ function self.readMoveInfoFromMemory(moveId, enhancedDescPtrs, bulkBuf, bulkMove
         priority = priority == 0 and "0" or (priority > 0 and string.format("+ %d", priority) or string.format("-- %d", -priority)),
         id = moveId,
         variablepower = isVariablePower,
-        iscontact     = makesContact,
-        punchingMove  = Utils.getbits(flagByte1, 3, 1) == 1,
-        bitingMove    = Utils.getbits(flagByte1, 4, 1) == 1,
-        pulseMove     = Utils.getbits(flagByte1, 5, 1) == 1,
-        soundMove     = Utils.getbits(flagByte1, 6, 1) == 1,
-        slicingMove   = Utils.getbits(flagByte2, 3, 1) == 1,
+        iscontact     = flag(GameSettings.moveContactBit),
+        punchingMove  = flag(GameSettings.movePunchingBit),
+        bitingMove    = flag(GameSettings.moveBitingBit),
+        pulseMove     = flag(GameSettings.movePulseBit),
+        soundMove     = flag(GameSettings.moveSoundBit),
+        slicingMove   = flag(GameSettings.moveSlicingBit),
         _enhancedDescPtr = enhancedDescPtr,
         _namePtr = namePtr,
         _summaryPtr = summaryPtr,
@@ -195,7 +189,8 @@ function self.isValid(moveId)
 end
 
 function self.getTotal()
-    return GameSettings.gNumMoves
+    -- gNumMoves is MOVES_COUNT, which counts MOVE_NONE; the Z-moves start at it.
+    return GameSettings.gNumMoves - 1
 end
 
 function self.updateResources()
@@ -239,6 +234,19 @@ function self.buildData(forced)
             MoveData.Moves[moveId] = moveInfo
         end
     end
+
+    -- Delayed attacks, resolved by name for CoverageCalcScreen: the ROM types
+    -- them (B_LEGACY_TYPELESS_MOVES FALSE), so they count as coverage there.
+    MoveData.DelayedAttackMoveIds = {}
+    local missing = { ["future sight"] = true, ["doom desire"] = true }
+    for moveId = 1, moveCount do
+        local name = Utils.toLowerUTF8(MoveData.Moves[moveId].name)
+        if missing[name] then
+            MoveData.DelayedAttackMoveIds[moveId] = true
+            missing[name] = nil
+        end
+    end
+    assert(next(missing) == nil, "Delayed-attack move not in the ROM's move table: " .. tostring(next(missing)))
 end
 
 self.Categories = {

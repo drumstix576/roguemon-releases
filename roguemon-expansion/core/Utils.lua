@@ -39,10 +39,52 @@ local function loadDebugTopics()
     return topics
 end
 
+-- How many logged lines a bug report carries. A line costs a frame number and
+-- a string, so the ring stays small next to the rest of the tracker's memory.
+local LOG_RING_SIZE = 4000
+
+local LogRing = {}
+LogRing.__index = LogRing
+
+-- Records a line, skipping it when it repeats the previous line, the way the
+-- console does. Fixed slots and a write index: nothing moves when it wraps.
+function LogRing:add(frame, text)
+    if text == self.lastText then
+        return
+    end
+    self.lastText = text
+    self.frames[self.nextSlot] = frame
+    self.texts[self.nextSlot] = text
+    self.nextSlot = self.nextSlot % self.size + 1
+    if self.count < self.size then
+        self.count = self.count + 1
+    end
+end
+
+-- The recorded lines, oldest first, as { frame, text } entries.
+function LogRing:entries()
+    local out = {}
+    local first = self.count < self.size and 1 or self.nextSlot
+    for i = 0, self.count - 1 do
+        local slot = (first - 1 + i) % self.size + 1
+        out[#out + 1] = { frame = self.frames[slot], text = self.texts[slot] }
+    end
+    return out
+end
+
+local function newLogRing(size)
+    return setmetatable({ size = size, count = 0, nextSlot = 1, frames = {}, texts = {} }, LogRing)
+end
+
 local self = {
     remap_complete = false,
     debugLevel = 2,
     debugTopics = loadDebugTopics(),
+    LOG_RING_SIZE = LOG_RING_SIZE,
+    newLogRing = newLogRing,
+    -- Every line printDebug is given, before the topic and level filters, so a
+    -- bug report has the battle's events even with their topics off.
+    logRing = newLogRing(LOG_RING_SIZE),
 }
 
 function self.readGameVar(offset)
@@ -94,6 +136,8 @@ function self.printDebug(message, ...)
     if select('#', ...) > 0 then
         message = string.format(message, ...)
     end
+
+    self.logRing:add(emu.framecount(), message)
 
     -- Topic-based filtering: suppress topics set to false in debugTopics
     local topic = message:match("^%[(%w+)%]")

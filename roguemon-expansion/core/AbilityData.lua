@@ -45,7 +45,8 @@ function self.updateResources()
         return
     end
 
-    local totalBytes = abilitySize * (abilitiesCount + 1) -- include dummy at index 0
+    -- ABILITIES_COUNT counts ABILITY_NONE at index 0, so the last id is count - 1.
+    local totalBytes = abilitySize * abilitiesCount
     local bytes = memory.readbyterange(abilitiesBase, totalBytes)
     local buf = string.char(table.unpack(bytes))
 
@@ -94,7 +95,7 @@ function self.updateResources()
         return n and (n:lower():gsub("%W", "")) or ""
     end
 
-    for id = 1, abilitiesCount do
+    for id = 1, abilitiesCount - 1 do
         local base = id * abilitySize
         local name = s(buf, base + offsetName - 1, nameLen - 1)
         local descPtr = d(buf, base + offsetDesc - 1)
@@ -156,7 +157,7 @@ function self.buildData(forced)
 end
 
 function self.getTotal()
-    return GameSettings.abilitiesCount
+    return GameSettings.abilitiesCount - 1
 end
 
 -- Extended type-defensive abilities table including expansion abilities.

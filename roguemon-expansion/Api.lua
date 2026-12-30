@@ -126,7 +126,8 @@ function self.equipItem(item)
         Utils.printDebug("[WARN] Roguemon.Api.equipItem: unknown item %s", tostring(item))
         return false
     end
-    return enqueue(Roguemon.TrackerCommandManager.Commands.EQUIP_ITEM, 0xFFFF, itemId, 0)
+    return enqueue(Roguemon.TrackerCommandManager.Commands.EQUIP_ITEM, 0xFFFF, itemId,
+        GameSettings.trackerCmdApiOrigin)
 end
 
 function self.setNature(upStat, downStat)
@@ -154,7 +155,8 @@ function self.giveItem(item, quantity)
         Utils.printDebug("[WARN] Roguemon.Api.giveItem: invalid quantity %s", tostring(quantity))
         return false
     end
-    return enqueue(Roguemon.TrackerCommandManager.Commands.GRANT_ITEM, itemId, qty, 0)
+    return enqueue(Roguemon.TrackerCommandManager.Commands.GRANT_ITEM, itemId, qty,
+        GameSettings.trackerCmdApiOrigin)
 end
 
 function self.setMusic(songId)
@@ -257,19 +259,15 @@ function self.fixAudioBuffer()
 end
 
 -- ----------------------------------------------------------------------------
--- Console-origin guard: taints the run's leaderboard eligibility if a
--- run-modifying Api function is called from the BizHawk Lua console. These
--- entry points are documented for dev/testing; calling them mid-run from the
--- console should not produce leaderboard-eligible results.
+-- Run-modifying guard: any call to one of these ends the run on the
+-- leaderboard, with terminate reason api. They are documented for dev and
+-- testing only, and the tracker itself never calls them, so the origin of the
+-- call does not matter.
 --
--- Detection: walk the stack to its outermost Lua frame and check `source`.
--- Per Lua's reference, source starts with '@' only for chunks loaded from a
--- file (dofile/loadfile). Console input is loaded as a string and produces
--- '=...' or '[string ...]'. C frames are skipped so `dofile('x.lua')` typed
--- in the console still resolves to the console chunk above the dofile call.
--- Sophisticated bypasses (forged chunknames via load(..., '@x'), Open Script,
--- replacing this wrapper) are out of scope by design — this is a casual
--- deterrent paired with the documentation that flags these as dev-only.
+-- The ROM enforces the same rule for the commands these enqueue: it counts
+-- every API command in a saved counter signed into each later event, and ends
+-- the run itself. The tracker-side end-run here also covers setPCDisabled,
+-- which writes a game flag directly instead of enqueuing a command.
 local RUN_MODIFYING_API_FUNCS = {
     "setLevel",
     "learnMove",
@@ -280,34 +278,14 @@ local RUN_MODIFYING_API_FUNCS = {
     "setPCDisabled",
 }
 
-local function callOriginIsConsole()
-    local outermost
-    local i = 2  -- skip this frame
-    while true do
-        local info = debug.getinfo(i, "S")
-        if not info then break end
-        if info.what ~= "C" then
-            outermost = info
-        end
-        i = i + 1
-    end
-    if not outermost then return false end
-    return (outermost.source or ""):sub(1, 1) ~= "@"
-end
-
 for _, name in ipairs(RUN_MODIFYING_API_FUNCS) do
     local orig = self[name]
     self[name] = function(...)
-        if callOriginIsConsole() then
-            local msg = string.format(
-                "[Roguemon] Console-originated call to Roguemon.Api.%s detected; leaderboard disabled for this run.",
-                name)
-            print(msg)
-            Utils.printDebug(msg)
-            if Roguemon.Leaderboard then
-                Roguemon.Leaderboard.disabled = true
-            end
-        end
+        local msg = string.format(
+            "[Roguemon] Roguemon.Api.%s called; the run is ended on the leaderboard.", name)
+        print(msg)
+        Utils.printDebug(msg)
+        Roguemon.TrackerCommandManager.endRunOnLeaderboard("api")
         return orig(...)
     end
 end

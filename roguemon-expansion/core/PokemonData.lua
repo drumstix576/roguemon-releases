@@ -495,6 +495,26 @@ function self.getEffectiveness(pokemonID)
 	return effectiveness
 end
 
+-- RogueMon fixes every wild catch in Cmd_handleballthrow, whatever the ball:
+-- certain until the pivot, blocked once a party mon is the chosen mon
+-- or once an abandoned ball was taken; a blocked throw never catches.
+local function isCatchBlocked()
+    for i = 1, 6 do
+        local mon = Tracker.getPokemon(i, true)
+        if mon and mon.roguemonChosen == 1 then
+            return true
+        end
+    end
+    return Roguemon.Core.Utils.readGameVar(GameSettings.catchBlockVarOffset) == GameSettings.catchBlockVarValue
+end
+
+function self.calcCatchRate(pokemonID, hpMax, hpCurrent)
+    if not PokemonData.isValid(pokemonID) or hpMax <= 0 or hpCurrent <= 0 then
+        return 0
+    end
+    return isCatchBlocked() and 0 or 100
+end
+
 function self.getTotal()
     return GameSettings.gNumPokemon
 end

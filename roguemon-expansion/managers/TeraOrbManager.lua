@@ -80,6 +80,12 @@ function self.use()
         Utils.printDebug("[WARN] Tera Orb unavailable")
         return false
     end
+    -- The foe's AI is trying out battlers in gBattleMons and restores it when
+    -- done, which would undo this write.
+    if Roguemon.Core.Battle.isAiThinking() then
+        Utils.printDebug("[WARN] Tera Orb waits for the foe's AI")
+        return false
+    end
 
     local typeId = self.getSelectedType()
     if not applyTypeToBattler(typeId) then

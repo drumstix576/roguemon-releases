@@ -2,8 +2,8 @@ local self = {}
 
 local STAT_HP = 0
 local NUM_BATTLE_STATS = 8
+local MIN_STAT_STAGE = 0
 local MAX_STAT_STAGE = 12
-local STAT_STAGE_NEUTRAL = 6
 
 local ballMasterItemId = nil
 
@@ -92,14 +92,41 @@ local function readPlayerStatStages()
     return stages, addr
 end
 
-local function pickEligibleStat(stages)
+--- The player's stat stages in battle, 0 to 12 by the ROM's stat index (6 is
+--- neutral), or nil when GameSettings does not publish them.
+function self.getPlayerStatStages()
+    return (readPlayerStatStages())
+end
+
+local contraryAbilityId = nil
+
+local function getContraryAbilityId()
+    if contraryAbilityId == nil then
+        for id = 1, AbilityData.getTotal() do
+            local ability = AbilityData.Abilities[id]
+            if ability and ability.name == "Contrary" then
+                contraryAbilityId = id
+                break
+            end
+        end
+        assert(contraryAbilityId ~= nil, "Ball Master: AbilityData has no Contrary")
+    end
+    return contraryAbilityId
+end
+
+-- Contrary turns the raise into a drop, as the ROM's engine-routed raise does
+-- for a ball thrown in battle. Reads the ability the battler has in battle.
+local function playerHasContrary()
+    local ability = Memory.readword(GameSettings.gBattleMons + GameSettings.battleMonAbilityOffset)
+    return ability == getContraryAbilityId()
+end
+
+-- A stat that can still move: below +6, or above -6 under Contrary.
+local function pickEligibleStat(stages, contrary)
     local candidates = {}
     for i = STAT_HP + 1, NUM_BATTLE_STATS - 1 do
-        local stage = stages[i] or 0
-        if stage == 0 then
-            stage = STAT_STAGE_NEUTRAL
-        end
-        if stage < MAX_STAT_STAGE then
+        local stage = stages[i]
+        if (contrary and stage > MIN_STAT_STAGE) or (not contrary and stage < MAX_STAT_STAGE) then
             candidates[#candidates + 1] = i
         end
     end
@@ -114,6 +141,12 @@ function self.use()
         Utils.printDebug("[WARN] Ball Master unavailable")
         return false
     end
+    -- The foe's AI is trying out battlers in gBattleMons and restores it when
+    -- done, which would undo this write.
+    if Roguemon.Core.Battle.isAiThinking() then
+        Utils.printDebug("[WARN] Ball Master waits for the foe's AI")
+        return false
+    end
 
     local stages, addr = readPlayerStatStages()
     if not stages then
@@ -121,7 +154,8 @@ function self.use()
         return false
     end
 
-    local statIndex = pickEligibleStat(stages)
+    local contrary = playerHasContrary()
+    local statIndex = pickEligibleStat(stages, contrary)
     if not statIndex then
         Utils.printDebug("[WARN] Ball Master found no boostable stats")
         return false
@@ -132,15 +166,7 @@ function self.use()
         return false
     end
 
-    local current = stages[statIndex]
-    if current == 0 then
-        current = STAT_STAGE_NEUTRAL
-    end
-    local newStage = current + 1
-    if newStage > MAX_STAT_STAGE then
-        newStage = MAX_STAT_STAGE
-    end
-    Memory.writebyte(addr + statIndex, newStage)
+    Memory.writebyte(addr + statIndex, stages[statIndex] + (contrary and -1 or 1))
 
     if not Roguemon.ItemManager.removePocketItem(Roguemon.ItemManager.Pocket.PokeBalls, ballId, 1) then
         Utils.printDebug("[WARN] Ball Master failed to consume ball %d", ballId)

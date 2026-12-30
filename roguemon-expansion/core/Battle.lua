@@ -164,6 +164,8 @@ end
 
 local function onPartySwitch(battler)
     return function(_, value, _)
+        -- A party index written while the AI thinks is one it is trying out.
+        if self.isAiThinking() then return end
         local slot = (value or 0) + 1
         local battleFlags = Memory.readdword(GameSettings.gBattleTypeFlags)
 
@@ -250,6 +252,17 @@ local LB_EVENT_LOSS        = 4
 -- MOVE_USED: the giver's species and the move. The ROM only emits it for a move
 -- in the giver's party entry, so a move it was handed reveals nothing.
 local RGMN_EVT_MOVE_REVEALED        = 12
+
+-- The modes above by name, for code outside this file that reads the event
+-- log: a bug report names the ids in each raw event line.
+self.TrackerEventModes = {
+    MOVE_USED = RGMN_EVT_MOVE_USED,
+    ABILITY_REVEALED = RGMN_EVT_ABILITY_REVEALED,
+    DAMAGE_DEALT = RGMN_EVT_DAMAGE_DEALT,
+    STAT_CHANGED = RGMN_EVT_STAT_CHANGED,
+    MOVE_LEARNED = RGMN_EVT_MOVE_LEARNED,
+    MOVE_REVEALED = RGMN_EVT_MOVE_REVEALED,
+}
 
 -- Flag bit index -> name lookup. Mirrors rom/include/constants/battle_ai.h.
 -- Used to make SCORE_DELTA and BEGIN output readable. Missing bits fall back
@@ -421,7 +434,7 @@ function self.onTrackerEvent(addr, value, size)
         if battler == LB_EVENT_WIN or battler == LB_EVENT_LOSS then
             Roguemon.LogManager.unsealLog(Roguemon.LogManager.getCurrentLogPath())
         end
-        Roguemon.Leaderboard.onRomEvent(battler, species)
+        Roguemon.Leaderboard.onRomEvent(battler)
         return
     end
 
@@ -737,6 +750,23 @@ function self.inActiveBattle()
     return Battle.inBattleScreen
 end
 
+-- True while the battle AI is thinking. The AI tries out battlers by writing
+-- them into gBattleMons and restoring them afterwards, which can take longer
+-- than a frame, so battle memory read now may hold a mon that is only being
+-- considered. Only an active battle waits on it, so a depth that never came
+-- back down cannot stop the tracker outside battle.
+function self.isAiThinking()
+    return self.inActiveBattle() and Memory.readbyte(GameSettings.aiThinkingDepthAddr) ~= 0
+end
+
+--- TRUE in a battle against two trainers (BATTLE_TYPE_TWO_OPPONENTS), whose
+--- parties the ROM builds into gEnemyParty: the first trainer's from slot 0,
+--- the second's from PARTY_SIZE / 2.
+function self.isTwoOpponentBattle()
+    return self.inActiveBattle()
+        and (Memory.readdword(GameSettings.gBattleTypeFlags) & GameSettings.battleTypeTwoOpponents) ~= 0
+end
+
 function self.processBattleTurn() return end
 function self.updateBattleStatus() return end
 
@@ -891,6 +921,12 @@ function self.update()
     -- Before dataReady, skip normal update; the gBattleMainFunc watch (or onTurnAdvance
     -- fallback) will handle the transition and trigger a redraw.
     if not Battle.dataReady then
+        return
+    end
+
+    -- The view slots and stat stages read now could be a battler the AI is
+    -- trying out.
+    if self.isAiThinking() then
         return
     end
 

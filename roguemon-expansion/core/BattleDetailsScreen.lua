@@ -1,10 +1,5 @@
 local SCREEN = _G["BattleDetailsScreen"]
 
-SCREEN.Addresses.offsetWishStructFutureCounter = 0x0
-SCREEN.Addresses.offsetWishStructFutureSource = 0x8
-SCREEN.Addresses.offsetWishStructWishCounter = 0x18
-SCREEN.Addresses.offsetWishStructWishSource = 0x20
-SCREEN.Addresses.offsetWishStructKnockOff = 0x26
 SCREEN.Addresses.offsetWishStructWeatherDuration = 0x24
 
 -- Override WeatherToNameKey for expansion bit layout:
@@ -76,17 +71,16 @@ function SCREEN.RoguemonGameFuncs.readWeather()
     end
 end
 
--- Override: collapse status2/status3 handling into a single reader for the expansion
--- Requirements (add to GameSettings.lua if missing):
---   gBattleMons, sizeofBattlePokemon, battleVolatilesOffset
---   gBattleStructPtr (for wrappedBy source lookup), offsetBattleStructWrappedBy (from SCREEN.Addresses)
+-- Override: collapse status2/status3 handling into a single reader for the expansion.
+-- The expansion keeps these effects as bit-fields of struct Volatiles inside
+-- struct BattlePokemon; read each one through the generated layout
+-- (core/VolatileLayout.lua) rather than fixed masks.
 function SCREEN.RoguemonGameFuncs.readStatus2(index)
     if not index or index < 0 or index > 3 then
         return
     end
-    if not (GameSettings.gBattleMons and GameSettings.sizeofBattlePokemon and GameSettings.battleVolatilesOffset) then
-        return
-    end
+    local VL = Roguemon.Core.VolatileLayout
+    local base = GameSettings.gBattleMons + index * GameSettings.sizeofBattlePokemon
 
     local MON_DETAILS = SCREEN.Data.PerMonDetails[index]
     if not MON_DETAILS then
@@ -103,81 +97,40 @@ function SCREEN.RoguemonGameFuncs.readStatus2(index)
         return sourcePokemon
     end
 
-    local monOffset = index * GameSettings.sizeofBattlePokemon
-    local volBase = GameSettings.gBattleMons + monOffset + GameSettings.battleVolatilesOffset
-    local vol1 = Memory.readdword(volBase)
-    local vol2 = Memory.readdword(volBase + 4)
-    local vol3 = Memory.readdword(volBase + 8)
-
-    -- Expansion masks (see header comments)
-    local confused      = Utils.bit_and(vol1, 0x00000007) ~= 0
-    local flinched      = Utils.bit_and(vol1, 0x00000008) ~= 0
-    local uproar        = Utils.bit_and(vol1, 0x00000070) ~= 0
-    local tormented     = Utils.bit_and(vol1, 0x00000080) ~= 0
-    local bideBits      = Utils.bit_and(vol1, 0x00000700)
-    local multipleTurns = Utils.bit_and(vol1, 0x00001000) ~= 0
-    local wrapped       = Utils.bit_and(vol1, 0x00002000) ~= 0
-    local powder        = Utils.bit_and(vol1, 0x10000000) ~= 0
-
-    local defenseCurl   = Utils.bit_and(vol2, 0x00000010) ~= 0
-    local rage          = Utils.bit_and(vol2, 0x00000040) ~= 0
-    local destinyBond   = Utils.bit_and(vol2, 0x00000300) ~= 0
-    local escapePrevent = Utils.bit_and(vol2, 0x00000400) ~= 0
-    local cursed        = Utils.bit_and(vol2, 0x00001000) ~= 0
-    local foresight     = Utils.bit_and(vol2, 0x00002000) ~= 0
-    local focusEnergy   = Utils.bit_and(vol2, 0x00008000) ~= 0
-    local semiInvState  = Utils.bit_and(vol2, 0x00070000)
-    local electrified   = Utils.bit_and(vol2, 0x00080000) ~= 0
-    local mudSport      = Utils.bit_and(vol2, 0x00100000) ~= 0
-    local waterSport    = Utils.bit_and(vol2, 0x00200000) ~= 0
-    local saltCure      = Utils.bit_and(vol2, 0x00800000) ~= 0
-    local syrupBomb     = Utils.bit_and(vol2, 0x01000000) ~= 0
-    local glaiveRush    = Utils.bit_and(vol2, 0x20000000) ~= 0
-
-    local leechSeed     = Utils.bit_and(vol3, 0x0000000F) ~= 0
-    local lockOn        = Utils.bit_and(vol3, 0x00000030) ~= 0
-    local perishSong    = Utils.bit_and(vol3, 0x00000040) ~= 0
-    local minimize      = Utils.bit_and(vol3, 0x00000080) ~= 0
-    local charge        = Utils.bit_and(vol3, 0x00000100) ~= 0
-    local root          = Utils.bit_and(vol3, 0x00000200) ~= 0
-    local yawn          = Utils.bit_and(vol3, 0x00000C00) ~= 0
-    local imprison      = Utils.bit_and(vol3, 0x00001000) ~= 0
-    local grudge        = Utils.bit_and(vol3, 0x00002000) ~= 0
-    local gastroAcid    = Utils.bit_and(vol3, 0x00004000) ~= 0
-    local smackDown     = Utils.bit_and(vol3, 0x00010000) ~= 0
-    local telekinesis   = Utils.bit_and(vol3, 0x00020000) ~= 0
-    local miracleEye    = Utils.bit_and(vol3, 0x00040000) ~= 0
-    local magnetRise    = Utils.bit_and(vol3, 0x00080000) ~= 0
-    local healBlock     = Utils.bit_and(vol3, 0x00100000) ~= 0
-    local aquaRing      = Utils.bit_and(vol3, 0x00200000) ~= 0
-    local laserFocus    = Utils.bit_and(vol3, 0x00400000) ~= 0
-    local powerTrick    = Utils.bit_and(vol3, 0x00800000) ~= 0
-    local noRetreat     = Utils.bit_and(vol3, 0x01000000) ~= 0
-
-    -- === Volatiles 1 ===
-    if confused then
+    local function readVol(name)
+        local f = VL.fields[name]
+        local raw = Memory.readdword(base + f.unitOffset)
+        return (raw >> f.shift) & ((1 << f.width) - 1)
+    end
+    local function isSet(name)
+        return readVol(name) ~= 0
+    end
+    local function addMove(moveId, fallbackText)
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            getText = function() return Resources[SCREEN.Key].EffectConfused end,
+            MoveId = moveId,
+            getText = function() return Resources.Game.MoveNames[moveId] or fallbackText or Constants.BLANKLINE end,
         }))
+    end
+    local function addText(text)
+        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return text end, }))
+    end
+
+    local bideTurns = readVol("bideTurns")
+
+    if isSet("confusionTurns") then
+        addText(Resources[SCREEN.Key].EffectConfused)
     end
     -- FLINCHED / CANNOT ACT
-    if flinched then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            getText = function() return Resources[SCREEN.Key].EffectCannotAct end,
-        }))
+    if isSet("flinched") then
+        addText(Resources[SCREEN.Key].EffectCannotAct)
     end
-    -- UPROAR
-    if uproar then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.UproarId or 253,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.UproarId or 253] or Constants.BLANKLINE end,
-        }))
+    if isSet("uproarTurns") then
+        addMove(MoveData.Values.UproarId or 253)
     end
     -- BIDE
-    if bideBits ~= 0 then
-        local turns = (bideBits >> 8) & 0x7
+    if bideTurns ~= 0 then
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            Value = turns,
+            Value = bideTurns,
             MoveId = MoveData.Values.BideId or 117,
             getText = function(self)
                 return string.format("%s: %s %s%s",
@@ -190,26 +143,18 @@ function SCREEN.RoguemonGameFuncs.readStatus2(index)
         }))
     end
     -- MUST ATTACK (thrash/petal dance, etc.)
-    if multipleTurns and bideBits == 0 then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            getText = function() return Resources[SCREEN.Key].EffectMustAttack end,
-        }))
+    if isSet("multipleTurns") and bideTurns == 0 then
+        addText(Resources[SCREEN.Key].EffectMustAttack)
     end
-    -- TRAPPED / WRAPPED
-    if wrapped then
-        local sourcePokemon
-        if GameSettings.gBattleStructPtr and SCREEN.Addresses.offsetBattleStructWrappedBy then
-            local bStruct = Memory.readdword(GameSettings.gBattleStructPtr)
-            if bStruct ~= 0 then
-                local wrappedBy = Memory.readbyte(bStruct + SCREEN.Addresses.offsetBattleStructWrappedBy + index)
-                sourcePokemon = _getSourceMon(wrappedBy)
-            end
-        end
+    -- TRAPPED / WRAPPED: wrappedBy holds the trapping battler.
+    if isSet("wrapped") then
+        local sourcePokemon = _getSourceMon(readVol("wrappedBy"))
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
             Value = sourcePokemon and sourcePokemon.pokemonID or 0,
             PokemonId = sourcePokemon and sourcePokemon.pokemonID or nil,
             getText = function(self)
-                if self.PokemonId then
+                -- IBattleDetail:new stores a missing source as 0.
+                if PokemonData.isValid(self.PokemonId) then
                     return string.format("%s (%s)", Resources[SCREEN.Key].EffectTrapped, PokemonData.Pokemon[self.PokemonId].name)
                 end
                 return Resources[SCREEN.Key].EffectTrapped
@@ -217,215 +162,180 @@ function SCREEN.RoguemonGameFuncs.readStatus2(index)
         }))
     end
     -- INFATUATION (simplified: show generic attract)
-    if Utils.bit_and(vol2, 0x00000001) ~= 0 then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.AttactId or 213,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.AttactId or 213] or Constants.BLANKLINE end,
-        }))
+    if isSet("infatuation") then
+        addMove(MoveData.Values.AttactId or 213)
     end
-    -- FOCUS ENERGY
-    if focusEnergy then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.FocusEnergyId or 116,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.FocusEnergyId or 116] or Constants.BLANKLINE end,
-        }))
+    if isSet("focusEnergy") then
+        addMove(MoveData.Values.FocusEnergyId or 116)
     end
-    -- TORMENT
-    if tormented then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.TormentId or 259,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.TormentId or 259] or Constants.BLANKLINE end,
-        }))
+    if isSet("torment") then
+        addMove(MoveData.Values.TormentId or 259)
     end
-
-    -- === Volatiles 2 ===
-    -- RAGE
-    if rage then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.RageId or 99,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.RageId or 99] or Constants.BLANKLINE end,
-        }))
+    if isSet("rage") then
+        addMove(MoveData.Values.RageId or 99)
     end
-    -- DESTINY BOND
-    if destinyBond then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.DestinyBondId or 194,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.DestinyBondId or 194] or Constants.BLANKLINE end,
-        }))
+    if isSet("destinyBond") then
+        addMove(MoveData.Values.DestinyBondId or 194)
     end
     -- CANNOT ESCAPE
-    if escapePrevent then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            getText = function() return Resources[SCREEN.Key].EffectCannotEscape end,
-        }))
+    if isSet("escapePrevention") then
+        addText(Resources[SCREEN.Key].EffectCannotEscape)
     end
     -- CURSE (ghost)
-    if cursed then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.CurseId or 174,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.CurseId or 174] or Constants.BLANKLINE end,
-        }))
+    if isSet("cursed") then
+        addMove(MoveData.Values.CurseId or 174)
     end
     -- FORESIGHT / MIRACLE EYE analog
-    if foresight or miracleEye then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.ForesightId or 193,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.ForesightId or 193] or Constants.BLANKLINE end,
-        }))
+    if isSet("foresight") or isSet("miracleEye") then
+        addMove(MoveData.Values.ForesightId or 193)
     end
-    -- DEFENSE CURL
-    if defenseCurl then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.DefenseCurlId or 111,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.DefenseCurlId or 111] or Constants.BLANKLINE end,
-        }))
+    if isSet("defenseCurl") then
+        addMove(MoveData.Values.DefenseCurlId or 111)
     end
     -- SEMI-INVULNERABLE (Fly/Dig/Dive/etc.)
     do
+        local states = VL.semiInvulnerableStates
+        local state = readVol("semiInvulnerable")
         local key = nil
-        if semiInvState == 0x00010000 then key = "EffectUnderground" end
-        if semiInvState == 0x00020000 then key = "EffectUnderwater" end
-        if semiInvState == 0x00030000 then key = "EffectAirborne" end
+        if state == states.STATE_UNDERGROUND then key = "EffectUnderground" end
+        if state == states.STATE_UNDERWATER then key = "EffectUnderwater" end
+        if state == states.STATE_ON_AIR then key = "EffectAirborne" end
         if key then
-            table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-                getText = function() return Resources[SCREEN.Key][key] or Constants.BLANKLINE end,
-            }))
+            addText(Resources[SCREEN.Key][key] or Constants.BLANKLINE)
         end
     end
     -- MUD/WATER SPORT (field effects)
-    if mudSport then
+    if isSet("mudSport") then
+        local id = MoveData.Values.MudSportId or 300
         table.insert(SCREEN.Data.FieldDetails, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.MudSportId or 300,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.MudSportId or 300] or Constants.BLANKLINE end,
+            MoveId = id,
+            getText = function() return Resources.Game.MoveNames[id] or Constants.BLANKLINE end,
         }))
     end
-    if waterSport then
+    if isSet("waterSport") then
+        local id = MoveData.Values.WaterSportId or 346
         table.insert(SCREEN.Data.FieldDetails, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.WaterSportId or 346,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.WaterSportId or 346] or Constants.BLANKLINE end,
+            MoveId = id,
+            getText = function() return Resources.Game.MoveNames[id] or Constants.BLANKLINE end,
         }))
     end
-    -- ELECTRIFIED
-    if electrified then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            getText = function() return Resources[SCREEN.Key].EffectElectrified or "Electrified" end,
-        }))
+    if isSet("electrified") then
+        addText(Resources[SCREEN.Key].EffectElectrified or "Electrified")
     end
-    -- SALT CURE / SYRUP BOMB / GLAIVE RUSH (text placeholders)
-    if saltCure then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Salt Cure" end, }))
-    end
-    if syrupBomb then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Syrup Bomb" end, }))
-    end
-    if glaiveRush then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Glaive Rush" end, }))
-    end
-
-    -- === Volatiles 3 ===
-    local vol3Map = Utils.generateBitwiseMap(vol3, 32)
-    -- LEECH SEED
-    if vol3Map[2] then
-        local leechSeedSource = (vol3Map[0] and 1 or 0) + (vol3Map[1] and 2 or 0)
-        local sourcePokemon = _getSourceMon(leechSeedSource)
+    if isSet("saltCure") then addText("Salt Cure") end
+    if isSet("syrupBomb") then addText("Syrup Bomb") end
+    if isSet("glaiveRush") then addText("Glaive Rush") end
+    -- LEECH SEED: leechSeed holds the seeding battler + 1 (LEECHSEEDED_BY).
+    local leechSeed = readVol("leechSeed")
+    if leechSeed ~= 0 then
+        local sourcePokemon = _getSourceMon(leechSeed - 1)
+        local id = MoveData.Values.LeechSeedId or 73
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
             Value = sourcePokemon and sourcePokemon.pokemonID or 0,
             PokemonId = sourcePokemon and sourcePokemon.pokemonID or nil,
-            MoveId = MoveData.Values.LeechSeedId or 73,
+            MoveId = id,
             getText = function(self)
-                if self.PokemonId then
-                    return string.format("%s (%s)", Resources.Game.MoveNames[MoveData.Values.LeechSeedId or 73] or Constants.BLANKLINE, PokemonData.Pokemon[self.PokemonId].name)
+                if PokemonData.isValid(self.PokemonId) then
+                    return string.format("%s (%s)", Resources.Game.MoveNames[id] or Constants.BLANKLINE, PokemonData.Pokemon[self.PokemonId].name)
                 end
-                return Resources.Game.MoveNames[MoveData.Values.LeechSeedId or 73] or Constants.BLANKLINE
+                return Resources.Game.MoveNames[id] or Constants.BLANKLINE
             end,
         }))
     end
-    -- LOCK-ON
-    if vol3Map[4] or vol3Map[5] then
+    if isSet("lockOn") then
         SCREEN.Data.LockOnInEffect = true
     end
-    -- PERISH SONG
-    if vol3Map[6] then
+    if isSet("perishSong") then
         SCREEN.Data.PerishSongInEffect = true
     end
-    -- MINIMIZE
-    if vol3Map[7] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.MinimizeId or 107,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.MinimizeId or 107] or Constants.BLANKLINE end,
-        }))
-    end
-    -- CHARGE
-    if vol3Map[8] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.ChargeId or 268,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.ChargeId or 268] or Constants.BLANKLINE end,
-        }))
+    if isSet("minimize") then
+        addMove(MoveData.Values.MinimizeId or 107)
     end
     -- INGRAIN
-    if vol3Map[9] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.IngrainId,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.IngrainId] or Constants.BLANKLINE end,
-        }))
+    -- Charge: from gen 9 the volatile alone marks it; chargeTimer stays 0.
+    if isSet("charge") then
+        addMove(MoveData.Values.ChargeId or 268)
     end
-    -- YAWN
-    if vol3Map[10] or vol3Map[11] then
+    if isSet("root") then
+        addMove(MoveData.Values.IngrainId)
+    end
+    if isSet("yawn") then
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
             MoveId = MoveData.Values.YawnId or 281,
             getText = function() return Resources[SCREEN.Key].EffectDrowsy end,
         }))
     end
-    -- IMPRISON
-    if vol3Map[12] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.ImprisonId or 286,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.ImprisonId or 286] or Constants.BLANKLINE end,
+    if isSet("imprison") then
+        addMove(MoveData.Values.ImprisonId or 286)
+    end
+    if isSet("grudge") then
+        addMove(MoveData.Values.GrudgeId or 288)
+    end
+    if isSet("gastroAcid") then
+        addMove(MoveData.Values.GastroAcidId or 380, "Gastro Acid")
+    end
+    if isSet("smackDown") then addText("Smack Down") end
+    if isSet("telekinesis") then addText("Telekinesis") end
+    if isSet("miracleEye") then addText("Miracle Eye") end
+    if isSet("magnetRise") then addText("Magnet Rise") end
+    if isSet("healBlock") then addText("Heal Block") end
+    if isSet("aquaRing") then addText("Aqua Ring") end
+    if isSet("laserFocus") then addText("Laser Focus") end
+    if isSet("powerTrick") then addText("Power Trick") end
+    if isSet("noRetreat") then addText("No Retreat") end
+end
+
+-- Override: the expansion keeps gSideStatuses as u32 per side with its own bit
+-- set, and struct SideTimer with u16 timers and a 4-bit spikesAmount. Every
+-- position comes from the ROM config.
+function SCREEN.RoguemonGameFuncs.readSideStatuses(index)
+    if not index or index < 0 or index > 1 then
+        return
+    end
+    local SIDE_DETAILS = SCREEN.Data.PerSideDetails[index]
+    if not SIDE_DETAILS then
+        SCREEN.Data.PerSideDetails[index] = {}
+        SIDE_DETAILS = SCREEN.Data.PerSideDetails[index]
+    end
+
+    local sideStatuses = Memory.readdword(GameSettings.gSideStatuses + index * GameSettings.sideStatusEntrySize)
+    local timersBase = GameSettings.gSideTimers + index * GameSettings.sideTimerEntrySize
+
+    local function addTimed(statusBit, timerOffset, moveId)
+        if Utils.bit_and(sideStatuses, statusBit) == 0 then
+            return
+        end
+        table.insert(SIDE_DETAILS, SCREEN.IBattleDetail:new({
+            Value = Memory.readword(timersBase + timerOffset),
+            MoveId = moveId,
+            getText = function(self)
+                return string.format("%s: %s %s%s %s",
+                    Resources.Game.MoveNames[moveId] or Constants.BLANKLINE,
+                    self.Value,
+                    Resources[SCREEN.Key].TextTurn,
+                    (self.Value == 1 and "" or "s"),
+                    Resources[SCREEN.Key].TextTurnsRemaining
+                )
+            end,
         }))
     end
-    -- GRUDGE
-    if vol3Map[13] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.GrudgeId or 288,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.GrudgeId or 288] or Constants.BLANKLINE end,
+
+    addTimed(GameSettings.sideStatusReflect, GameSettings.sideTimerReflectOffset, MoveData.Values.ReflectId or 115)
+    addTimed(GameSettings.sideStatusLightScreen, GameSettings.sideTimerLightScreenOffset, MoveData.Values.LightScreenId or 113)
+    -- SPIKES: the expansion has no side-status bit for Spikes; the layer count is the state.
+    local spikes = Utils.bit_and(Memory.readbyte(timersBase + GameSettings.sideTimerSpikesOffset), GameSettings.sideTimerSpikesMask)
+    if spikes ~= 0 then
+        local id = MoveData.Values.SpikesId or 191
+        table.insert(SIDE_DETAILS, SCREEN.IBattleDetail:new({
+            Value = spikes,
+            MoveId = id,
+            getText = function(self)
+                return string.format("%s: %s", Resources.Game.MoveNames[id] or Constants.BLANKLINE, self.Value)
+            end,
         }))
     end
-    -- GASTRO ACID
-    if vol3Map[14] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
-            MoveId = MoveData.Values.GastroAcidId or 380,
-            getText = function() return Resources.Game.MoveNames[MoveData.Values.GastroAcidId or 380] or "Gastro Acid" end,
-        }))
-    end
-    -- SMACK DOWN / TELEKINESIS / MIRACLE EYE / MAGNET RISE
-    if vol3Map[16] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return Resources[SCREEN.Key].EffectAirborne or "Airborne" end, }))
-    end
-    if vol3Map[17] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Telekinesis" end, }))
-    end
-    if vol3Map[18] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Miracle Eye" end, }))
-    end
-    if vol3Map[19] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Magnet Rise" end, }))
-    end
-    -- HEAL BLOCK / AQUA RING / LASER FOCUS / POWER TRICK / NO RETREAT
-    if vol3Map[20] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Heal Block" end, }))
-    end
-    if vol3Map[21] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Aqua Ring" end, }))
-    end
-    if vol3Map[22] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Laser Focus" end, }))
-    end
-    if vol3Map[23] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "Power Trick" end, }))
-    end
-    if vol3Map[24] then
-        table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({ getText = function() return "No Retreat" end, }))
-    end
+    addTimed(GameSettings.sideStatusSafeguard, GameSettings.sideTimerSafeguardOffset, MoveData.Values.SafeguardId or 219)
+    addTimed(GameSettings.sideStatusMist, GameSettings.sideTimerMistOffset, MoveData.Values.MistId or 54)
 end
 
 -- Stub function since status2 and status3 are combined in expansion
@@ -540,19 +450,6 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
     if not index or index < 0 or index > 3 then
         return
     end
-    --[[
-    struct WishFutureKnock - EXPANSION
-    {
-    0x00 - 0x07  u16 futureSightCounter[MAX_BATTLERS_COUNT];
-    0x08 - 0x0b  u8 futureSightBattlerIndex[MAX_BATTLERS_COUNT];
-    0x0c - 0x0f  u8 futureSightPartyIndex[MAX_BATTLERS_COUNT];
-    0x10 - 0x17  u16 futureSightMove[MAX_BATTLERS_COUNT];
-    0x18 - 0x1f  u16 wishCounter[MAX_BATTLERS_COUNT];
-    0x20 - 0x23  u8 wishPartyId[MAX_BATTLERS_COUNT];
-    0x24 - 0x25  u8 weatherDuration;
-    0x26 - 0x29  u8 knockedOffMons[NUM_BATTLE_SIDES]; // Each battler is represented by a bit.
-    };
-    ]]
     local MON_DETAILS = SCREEN.Data.PerMonDetails[index]
     if not MON_DETAILS then
         SCREEN.Data.PerMonDetails[index] = {}
@@ -568,13 +465,22 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
         return sourcePokemon
     end
 
-    local wishStructBase = GameSettings.gWishFutureKnock
+    -- struct WishFutureKnock holds per-battler arrays; the generated layout gives
+    -- each array's offset and element size.
+    local WFK = Roguemon.Core.VolatileLayout.wishFutureKnock
+    local base = GameSettings.gWishFutureKnock
+    local function readElement(member, i)
+        local addr = base + member.offset + i * member.size
+        if member.size == 2 then
+            return Memory.readword(addr)
+        end
+        return Memory.readbyte(addr)
+    end
 
-    -- FUTURE SIGHT
-    local futureSightCounter = Memory.readbyte(wishStructBase + SCREEN.Addresses.offsetWishStructFutureCounter + index)
+    -- FUTURE SIGHT: futureSightBattlerIndex is the caster's battler index.
+    local futureSightCounter = readElement(WFK.futureSightCounter, index)
     if futureSightCounter ~= 0 then
-        local futureSightSource = Memory.readbyte(wishStructBase + SCREEN.Addresses.offsetWishStructFutureSource + index)
-        local sourcePokemon = _getSourceMon(futureSightSource)
+        local sourcePokemon = _getSourceMon(readElement(WFK.futureSightBattlerIndex, index))
         if sourcePokemon then
             table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
                 Value = {
@@ -582,7 +488,6 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
                     sourcePokemon.pokemonID,
                 },
                 PokemonId = sourcePokemon.pokemonID,
-                -- TODO: Doubt this all fits
                 getText = function(self)
                     return string.format("%s: %s %s%s %s (%s)",
                         Resources[SCREEN.Key].EffectFutureSight,
@@ -596,20 +501,18 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
             }))
         end
     end
-    -- WISH
-    local wishCounter = Memory.readbyte(wishStructBase + SCREEN.Addresses.offsetWishStructWishCounter + index)
+    -- WISH: wishPartyId is the caster's 0-based party slot on this battler's side.
+    local wishCounter = readElement(WFK.wishCounter, index)
     if wishCounter ~= 0 then
-        local wishSource = Memory.readbyte(wishStructBase + SCREEN.Addresses.offsetWishStructWishSource + index)
-        local sourcePokemon = _getSourceMon(wishSource)
-        if sourcePokemon then
+        local sourcePokemon = Tracker.getPokemon(readElement(WFK.wishPartyId, index) + 1, index % 2 == 0) or {}
+        if PokemonData.isValid(sourcePokemon.pokemonID) then
             table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
                 Value = {
-                    futureSightCounter,
+                    wishCounter,
                     sourcePokemon.pokemonID,
                 },
                 MoveId = MoveData.Values.WishId or 273,
                 PokemonId = sourcePokemon.pokemonID,
-                -- TODO: Doubt this all fits
                 getText = function(self)
                     return string.format("%s: %s %s%s %s (%s)",
                         Resources.Game.MoveNames[MoveData.Values.WishId or 273] or Constants.BLANKLINE,
@@ -623,10 +526,10 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
             }))
         end
     end
-    -- KNOCK OFF
-    local indexOffset = (index < 2 and 0) or 1
-    local knockOffCheck = Memory.readbyte(wishStructBase + SCREEN.Addresses.offsetWishStructKnockOff + index + indexOffset)
-    if knockOffCheck ~= 0 then
+    -- KNOCK OFF: knockedOffMons[side] has bit (party slot) set for each mon whose
+    -- item was knocked off.
+    local slot = Battle.Combatants[Battle.IndexMap[index] or -1]
+    if slot and (readElement(WFK.knockedOffMons, index % 2) & (1 << (slot - 1))) ~= 0 then
         table.insert(MON_DETAILS, SCREEN.IBattleDetail:new({
             MoveId = MoveData.Values.KnockOffId or 282,
             getText = function(self)
@@ -636,67 +539,3 @@ function SCREEN.RoguemonGameFuncs.readWishStruct(index)
     end
 end
 return SCREEN.RoguemonGameFuncs
-
--- Additional keys:
--- local volatiles1    = Memory.readdword(monOffset + GameSettings.battleVolatilesOffset)
--- local confusion     = volatiles1 & 0x00000007
--- local flinched      = volatiles1 & 0x00000008
--- local uproar        = volatiles1 & 0x00000070  -- ROGUEMON-TODO - Verify
--- local tormented     = volatiles1 & 0x00000080
--- local bide          = volatiles1 & 0x00000700
--- local multipleTurns = volatiles1 & 0x00001000
--- local wrapped       = volatiles1 & 0x00002000
--- -- wrapped_by, wrapped_move
--- local powder        = volatiles1 & 0x10000000
--- 
--- local volatiles2    = Memory.readdword(monOffset + GameSettings.battleVolatilesOffset + 4)
--- local infatuated    = volatiles1 & 0x00000001
--- local defenseCurl   = volatiles2 & 0x00000010
--- local rage          = volatiles2 & 0x00000040
--- local destinyBond   = volatiles2 & 0x00000300
--- local escapePrevent = volatiles2 & 0x00000400
--- local cursed        = volatiles2 & 0x00001000
--- local foresight     = volatiles2 & 0x00002000
--- local dragonCheer   = volatiles2 & 0x00004000
--- local focusEnergy   = volatiles2 & 0x00008000
--- 
--- local semiInvGround = volatiles2 & 0x00010000
--- local semiInvWater  = volatiles2 & 0x00020000
--- local semiInvAir    = volatiles2 & 0x00030000
--- local semiInvForce  = volatiles2 & 0x00040000
--- local semiInvDrop   = volatiles2 & 0x00050000
--- local semiInvCmdr   = volatiles2 & 0x00060000
--- 
--- local electrified   = volatiles2 & 0x00080000
--- local mudSport      = volatiles2 & 0x00100000
--- local waterSport    = volatiles2 & 0x00200000
--- local infConfusion  = volatiles2 & 0x00400000
--- local saltCure      = volatiles2 & 0x00800000
--- local syrupBomb     = volatiles2 & 0x01000000 
--- local glaiveRush    = volatiles2 & 0x20000000
--- 
--- local volatiles3    = Memory.readdword(monOffset + GameSettings.battleVolatilesOffset + 8)
--- local leechSeed     = volatiles3 & 0x0000000F
--- local lockOn        = volatiles3 & 0x00000030
--- local perishSong    = volatiles3 & 0x00000040
--- local minimize      = volatiles3 & 0x00000080
--- local charge        = volatiles3 & 0x00000100
--- local root          = volatiles3 & 0x00000200
--- local yawn          = volatiles3 & 0x00000C00
--- local imprison      = volatiles3 & 0x00001000
--- local grudge        = volatiles3 & 0x00002000
--- local gastroAcid    = volatiles3 & 0x00004000
--- local embargo       = volatiles3 & 0x00008000
--- local smackDown     = volatiles3 & 0x00010000
--- local telekinesis   = volatiles3 & 0x00020000
--- local miracleEye    = volatiles3 & 0x00040000
--- local magnetRise    = volatiles3 & 0x00080000
--- local healBlock     = volatiles3 & 0x00100000
--- local aquaRing      = volatiles3 & 0x00200000
--- local laserFocus    = volatiles3 & 0x00400000
--- local powerTrick    = volatiles3 & 0x00800000
--- local noRetreat     = volatiles3 & 0x01000000
--- local vesselOfRuin  = volatiles3 & 0x02000000
--- local swordOfRuin   = volatiles3 & 0x04000000
--- local tabletsOfRuin = volatiles3 & 0x08000000
--- local beadsOfRuin   = volatiles3 & 0x10000000

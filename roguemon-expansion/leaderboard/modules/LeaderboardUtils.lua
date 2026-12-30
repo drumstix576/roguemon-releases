@@ -197,18 +197,37 @@ function self.showUserInfoForm2()
   return form
 end
 
-local lastFrame = 0
+-- Fastest emulated frame rate the continuity check accepts, in frames per
+-- second of real time: 60 fps at 64x speed. A savestate loaded from another
+-- session jumps the frame count by hours of play in one poll, far past this.
+local MAX_FRAMES_PER_SECOND = 60 * 64
+-- os.time() has one-second resolution; the slack covers a poll that straddles
+-- a second boundary.
+local TIME_SLACK_SECONDS = 2
 
--- True while emulator frames advance monotonically; false on the first sample
--- after a backward jump (a savestate load or a rewind). The baseline resyncs on
--- every call, including the discontinuous one, so one rewind reports once
--- instead of on every poll until the frame counter climbs back past its old
--- high-water mark.
+local lastFrame = nil
+local lastTime = nil
+
+-- True while emulator frames advance the way play can advance them. False on
+-- the first sample after a backward jump (a savestate load or a rewind), or
+-- after a forward jump faster than MAX_FRAMES_PER_SECOND allows (a savestate
+-- from later in the run, or any savestate loaded after BizHawk or the tracker
+-- restarted, whose frame count is ahead of the fresh session's). The first
+-- sample only sets the baseline, so a tracker reload mid-session is not
+-- reported. The baseline resyncs on every call, including the discontinuous
+-- one, so one rewind reports once instead of on every poll until the frame
+-- counter climbs back past its old high-water mark.
 function self.checkFrameContinuity()
   local currentFrame = emu.framecount()
-  local continuous = currentFrame >= lastFrame
-  lastFrame = currentFrame
-  return continuous
+  local now = os.time()
+  if lastFrame == nil then
+    lastFrame, lastTime = currentFrame, now
+    return true
+  end
+  local delta = currentFrame - lastFrame
+  local allowed = (os.difftime(now, lastTime) + TIME_SLACK_SECONDS) * MAX_FRAMES_PER_SECOND
+  lastFrame, lastTime = currentFrame, now
+  return delta >= 0 and delta <= allowed
 end
 
 return self

@@ -28,7 +28,7 @@ end
 local function stubActiveLeaderboard(stubField, opts)
     opts = opts or {}
     local lb = Roguemon.Leaderboard
-    local calls = { endRun = 0, popups = {} }
+    local calls = { endRun = 0, reasons = {}, popups = {}, savedDq = nil, clearedDq = 0 }
 
     -- Delegate to the REAL isLeaderboardEnabled and drive its two inputs
     -- (the player's opt-in and the ROM rules mirror) through their own stubs,
@@ -40,17 +40,22 @@ local function stubActiveLeaderboard(stubField, opts)
     stubField(Roguemon.OptionsManager, "isEnabled",
         function() return opts.enabled ~= false end)
     stubField(lb, "disabled", false)
-    stubField(lb, "pendingRewindDq", opts.pendingRewindDq == true)
+    stubField(lb, "pendingRewindDq", opts.pendingRewindDq or false)
     stubField(lb, "UserInfo", { username = "tester", deviceToken = "token" })
     stubField(lb, "LeaderboardUtils", {
         isLeaderboardEnabled = realIsLeaderboardEnabled,
         checkFrameContinuity = function() return opts.continuous ~= false end,
         addPopup = function(message) table.insert(calls.popups, message) end,
     })
-    stubField(Roguemon.TrackerCommandManager, "endRunOnLeaderboard", function()
+    stubField(Roguemon.TrackerCommandManager, "endRunOnLeaderboard", function(reason)
         calls.endRun = calls.endRun + 1
+        table.insert(calls.reasons, reason)
         return true
     end)
+    -- The pending-DQ file. RoguemonLeaderboard holds the FileIOManager table
+    -- in an upvalue, so its fields are stubbed in place.
+    stubField(lb.FileIOManager, "savePendingDq", function(uid, reason) calls.savedDq = reason end)
+    stubField(lb.FileIOManager, "clearPendingDq", function() calls.clearedDq = calls.clearedDq + 1 end)
     stubField(Roguemon.Core.Utils, "getGameFlag", function() return opts.runEnded == true end)
     stubField(TrackerAPI, "getMapId", function() return opts.mapId or 100 end)
 
@@ -65,6 +70,7 @@ local function testFrameContinuityResyncsBaseline()
         local utils = Roguemon.Leaderboard.LeaderboardUtils
         local frame = 0
         stubGlobal("emu", { framecount = function() return frame end })
+        stubGlobal("os", setmetatable({ time = function() return 1000 end }, { __index = os }))
 
         -- Resync the baseline: in a live session it holds the real frame count.
         utils.checkFrameContinuity()
@@ -80,6 +86,79 @@ local function testFrameContinuityResyncsBaseline()
     return true
 end
 
+-- The first sample only sets the baseline (a tracker reload mid-session is
+-- not a rewind), and a forward jump faster than real time allows is a state
+-- load: a savestate from later in the run, or one loaded right after BizHawk
+-- restarted.
+local function testFrameContinuityDetectsForwardJump()
+    withRestores(function(stubGlobal, _)
+        local utils = dofile(Roguemon.extensionDir .. "leaderboard" .. FileManager.slash
+            .. "modules" .. FileManager.slash .. "LeaderboardUtils.lua")
+        local frame = 500000
+        local now = 1000
+        stubGlobal("emu", { framecount = function() return frame end })
+        stubGlobal("os", setmetatable({ time = function() return now end }, { __index = os }))
+
+        assert(utils.checkFrameContinuity(), "First sample reported as a discontinuity")
+        frame = frame + 30
+        assert(utils.checkFrameContinuity(), "Normal poll reported as a discontinuity")
+        frame = frame + 200000
+        assert(not utils.checkFrameContinuity(), "Forward state load not reported")
+        frame = frame + 30
+        assert(utils.checkFrameContinuity(), "Forward jump reported twice; baseline did not resync")
+        -- 100 s of real time at 60x speed is play, not a jump.
+        now = now + 100
+        frame = frame + 100 * 60 * 60
+        assert(utils.checkFrameContinuity(), "Fast-forwarded play reported as a state load")
+    end)
+    return true
+end
+
+-- The beacon decoder reproduces the version 2 golden vector pinned by the
+-- ROM's leaderboard_signature.c and the leaderboard's signature.test.ts.
+local function testBeaconDecodesGoldenVector()
+    withRestores(function(stubGlobal, stubField)
+        local hex = "024de9354e04030001040066001900001a000000004d00240046003b0012002c000c"
+            .. "d600ea021603e7020b032201fe00040503ab0100000000"
+            .. "2800eb7e16820befddee070000000100010d76322e332e322d626574612e30"
+        local base = 0x02030000
+        local mem = {}
+        local n = 0
+        for byteHex in hex:gmatch("..") do
+            mem[base + n] = tonumber(byteHex, 16)
+            n = n + 1
+        end
+        stubField(GameSettings, "leaderboardEventBeaconAddr", base)
+        stubField(GameSettings, "leaderboardBeaconLengthOffset", 200)
+        stubField(GameSettings, "leaderboardBeaconSignatureOffset", 204)
+        stubField(GameSettings, "leaderboardBeaconBufferMax", 91)
+        mem[base + 200] = n
+        stubGlobal("Memory", {
+            readbyte = function(addr) return assert(mem[addr], "unmapped read") end,
+            readdword = function(addr)
+                assert(addr == base + 204, "unexpected dword read")
+                return 0x954b7cd3
+            end,
+        })
+
+        local e = Roguemon.Leaderboard.LeaderboardBeacon.read()
+
+        assert(e.rom_uid == "1312155981", "rom_uid " .. tostring(e.rom_uid))
+        assert(e.event_action == "loss", "event_action " .. tostring(e.event_action))
+        assert(e.current_trainer == 102, "current_trainer " .. tostring(e.current_trainer))
+        assert(e.pokemon_id == 25 and e.level == 26, "pokemon_id/level")
+        assert(e.hp == 77 and e.hp_current == 40, "hp/hp_current")
+        assert(e.move_4_id == 779 and e.held_item == 427, "move_4_id/held_item")
+        assert(e.is_shiny == false and e.is_classic == false, "flags")
+        assert(e.rom_seed == "-1234567890123456789", "rom_seed " .. tostring(e.rom_seed))
+        assert(e.event_seq == 7 and e.api_count == 1, "event_seq/api_count")
+        assert(e.terminate_reason == "api", "terminate_reason " .. tostring(e.terminate_reason))
+        assert(e.release_tag == "v2.3.2-beta.0", "release_tag " .. tostring(e.release_tag))
+        assert(e.event_signature == "954b7cd3", "event_signature " .. tostring(e.event_signature))
+    end)
+    return true
+end
+
 -- An unexplained savestate load retires the run through the shared ROM handler
 -- rather than only silencing the uploader: `disabled` would gate onRomEvent out
 -- before the ROM's own terminal LOSS could reach the backend.
@@ -91,6 +170,7 @@ local function testUnexpectedRewindEndsRun()
         lb.checkForFrameSkip()
 
         assert(calls.endRun == 1, string.format("Expected 1 end-run command, got %d", calls.endRun))
+        assert(calls.reasons[1] == "savestate", "Expected terminate reason savestate")
         assert(#calls.popups == 1, string.format("Expected 1 popup, got %d", #calls.popups))
         assert(lb.disabled == false, "Savestate detection must not disable the leaderboard")
     end)
@@ -130,11 +210,13 @@ end
 local function testPendingRewindDqDrainsWithoutPopup()
     withRestores(function(_, stubField)
         local lb = Roguemon.Leaderboard
-        local calls = stubActiveLeaderboard(stubField, { pendingRewindDq = true, continuous = true })
+        local calls = stubActiveLeaderboard(stubField, { pendingRewindDq = "battle_retry", continuous = true })
 
         lb.checkForFrameSkip()
 
         assert(calls.endRun == 1, string.format("Expected 1 end-run command, got %d", calls.endRun))
+        assert(calls.reasons[1] == "battle_retry", "Expected the latched terminate reason")
+        assert(calls.clearedDq == 1, "Pending DQ file was not cleared")
         assert(#calls.popups == 0, "Consented rewind should not report an unexplained load")
         assert(lb.pendingRewindDq == false, "Pending rewind DQ latch was not drained")
 
@@ -152,10 +234,11 @@ local function testStateRestoreGateDefersPublishAndArmsLatch()
         local lb = Roguemon.Leaderboard
         local calls = stubActiveLeaderboard(stubField, { runEnded = true })
 
-        local proceed = lb.confirmStateRestoreWillEndRun("Retrying this battle", "Retry battle (end run)")
+        local proceed = lb.confirmStateRestoreWillEndRun("Retrying this battle", "Retry battle (end run)", "battle_retry")
 
         assert(proceed == true, "Restore should proceed when the run is already ended")
-        assert(lb.pendingRewindDq == true, "Restore gate did not arm the deferred DQ")
+        assert(lb.pendingRewindDq == "battle_retry", "Restore gate did not arm the deferred DQ")
+        assert(calls.savedDq == "battle_retry", "Deferred DQ was not saved to disk")
         assert(calls.endRun == 0, "Restore gate must defer the publish past the rewind")
     end)
     return true
@@ -166,9 +249,10 @@ local function testStateRestoreGateNoOpWhenLeaderboardInactive()
         local lb = Roguemon.Leaderboard
         local calls = stubActiveLeaderboard(stubField, { enabled = false })
 
-        local proceed = lb.confirmStateRestoreWillEndRun("Retrying this battle", "Retry battle (end run)")
+        local proceed = lb.confirmStateRestoreWillEndRun("Retrying this battle", "Retry battle (end run)", "battle_retry")
 
         assert(proceed == true, "Restore should proceed with the leaderboard off")
+        assert(calls.savedDq == nil, "Inactive leaderboard should not save a DQ")
         assert(lb.pendingRewindDq == false, "Inactive leaderboard should not arm a DQ")
         assert(calls.endRun == 0, "Inactive leaderboard should not retire a run")
     end)
@@ -216,6 +300,8 @@ function LeaderboardTests.run()
 
     local results = {
         tests.runTest("frame continuity resyncs baseline", testFrameContinuityResyncsBaseline),
+        tests.runTest("frame continuity detects forward jump", testFrameContinuityDetectsForwardJump),
+        tests.runTest("beacon decodes golden vector", testBeaconDecodesGoldenVector),
         tests.runTest("unexpected rewind ends run", testUnexpectedRewindEndsRun),
         tests.runTest("rewind ignored when run already ended", testUnexpectedRewindIgnoredWhenRunAlreadyEnded),
         tests.runTest("exempt maps skip detection", testExemptMapsSkipDetection),
