@@ -54,6 +54,27 @@ local function getRetypeTarget(abilityId)
 	return retypeByAbilityId[abilityId]
 end
 
+-- Delayed attacks the core's coverage calc excludes as typeless (Gen 3). The
+-- ROM types them, so they count as coverage; MoveData.buildData resolves their
+-- ids from the ROM's move table.
+local function addDelayedAttackCoverage(moveTypes, moveIds)
+	for _, id in ipairs(moveIds) do
+		if MoveData.DelayedAttackMoveIds[id] then
+			local moveType = MoveData.Moves[id].type
+			local present = false
+			for _, entry in ipairs(moveTypes) do
+				if entry == moveType then
+					present = true
+					break
+				end
+			end
+			if not present then
+				table.insert(moveTypes, moveType)
+			end
+		end
+	end
+end
+
 local function retypeNormalCoverage(moveTypes, newType)
 	local normalIndex, hasNewType
 	for i, entry in ipairs(moveTypes) do
@@ -94,6 +115,10 @@ function self.getPartyPokemonEffectiveMoveTypes(slotNumber)
 	local moveTypes, moveIds = baseGetPartyPokemonEffectiveMoveTypes(slotNumber)
 	moveTypes = moveTypes or {}
 	moveIds = moveIds or {}
+
+	-- Before the retype below, so a delayed attack randomized to Normal is
+	-- retyped like any other Normal move.
+	addDelayedAttackCoverage(moveTypes, moveIds)
 
 	-- Aerilate and its siblings: the mon's Normal moves count as the retyped
 	-- type. Independent of the Flying Press handling below, which is Fighting.

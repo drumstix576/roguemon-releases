@@ -7,7 +7,6 @@ local MiscDataTests = {
         pocket = MiscData.BagPocket.TMHM,
     },
     sizeofItem = 0x2C,
-    itemsCount = 0x0352,
     offsetItemName = 0x14,
     item1Name = "Poké Ball"
 }
@@ -28,7 +27,6 @@ local function testBuildData()
     end
 
     res.sizeofItem = GameSettings.sizeofItem
-    res.itemsCount = GameSettings.itemsCount
     for i = 1, GameSettings.itemsCount - 1 do
         assert(MiscData.Items[i] ~= nil, string.format(
             "Missing item name at index %d", i
@@ -87,7 +85,7 @@ local function testResetTmItems()
     end
 
     local tmStartIdx = GameSettings.TMItemStartIndex
-    local tmEndIdx = tmStartIdx + GameSettings.tmCount
+    local tmEndIdx = tmStartIdx + GameSettings.tmCount - 1
     for i = tmStartIdx, tmEndIdx do
         local tm = MiscData.TMs[i]
         assert(tm and tm.icon == MiscDataTests.tm.icon, string.format(
@@ -99,7 +97,15 @@ local function testResetTmItems()
     end
 
     local hmStartIdx = tmEndIdx + 1
-    local hmEndIdx = hmStartIdx + GameSettings.hmCount
+    local hmEndIdx = hmStartIdx + GameSettings.hmCount - 1
+    -- HM01 directly follows the last TM; nothing past the last HM is either.
+    assert(MiscData.TMs[hmStartIdx] == nil, string.format("HM01 (%d) listed as a TM", hmStartIdx))
+    assert(MiscData.HMs[hmEndIdx + 1] == nil, string.format("Item %d past the last HM listed as an HM", hmEndIdx + 1))
+    assert(MiscData.HMs[tmStartIdx - 1] == nil and MiscData.TMs[tmStartIdx - 1] == nil,
+        string.format("Item %d before TM01 listed as a TM or HM", tmStartIdx - 1))
+    local hmTotal = 0
+    for _ in pairs(MiscData.HMs) do hmTotal = hmTotal + 1 end
+    assert(hmTotal == GameSettings.hmCount, string.format("%d HM entries, expected %d", hmTotal, GameSettings.hmCount))
     for i = hmStartIdx, hmEndIdx do
         local hm = MiscData.HMs[i]
         assert(hm and hm.icon == MiscDataTests.tm.icon, string.format(

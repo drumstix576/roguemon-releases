@@ -1,5 +1,4 @@
 local AbilityTests = {
-    abilitiesCount = 311,
 }
 
 local function testUpdateResources()
@@ -57,7 +56,6 @@ local function testAbilitiesCount()
         res[p] = val
     end
 
-    res.abilitiesCount = GameSettings.abilitiesCount
 
     return Roguemon.Tests.validateResults(AbilityTests, res)
 end

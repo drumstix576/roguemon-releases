@@ -67,9 +67,10 @@ local function testGetTotal()
 
     local gnm = GameSettings.gNumMoves
     local total = MoveData.getTotal()
-    assert(MoveData.getTotal() == gnm, string.format(
-        "MoveData.getTotal() does not equal gNumMoves: %d vs %d", total, gnm
+    assert(total == gnm - 1, string.format(
+        "MoveData.getTotal() does not equal gNumMoves - 1: %d vs %d", total, gnm - 1
     ))
+    assert(MoveData.Moves[gnm] == nil, string.format("Move %d, the first Z-move, is loaded", gnm))
 
     local count = #MoveData.Moves
     assert(count == total, string.format(
@@ -93,15 +94,15 @@ local function testBuildMoves()
         res[p] = val
     end
 
-    assert(#MoveData.Moves == res.gNumMoves, "Moves have not been loaded")
+    local movesCount = MoveData.getTotal()
+    assert(#MoveData.Moves == movesCount, "Moves have not been loaded")
     
     MoveData.buildData(false)
-    assert(#MoveData.Moves == res.gNumMoves, "Building move data (not forced) changes move count")
+    assert(#MoveData.Moves == movesCount, "Building move data (not forced) changes move count")
 
     MoveData.buildData(true)
-    assert(#MoveData.Moves == res.gNumMoves, "Building move data (forced) changes move count")
+    assert(#MoveData.Moves == movesCount, "Building move data (forced) changes move count")
 
-    local movesCount = GameSettings.gNumMoves
     for i = 1, movesCount do
         local move = MoveData.Moves[i]
         assert(move.id == i, string.format("Move #%d ID mismatch", i))
@@ -116,6 +117,33 @@ local function testBuildMoves()
     return Roguemon.Tests.validateResults(MoveDataTests, res)
 end
 
+-- Contact comes from the ROM's struct MoveInfo flag bits (GameSettings.moveContactBit).
+-- Moves are found by name, never by a hardcoded id.
+local function findMoveByName(name)
+    for i = 1, GameSettings.gNumMoves do
+        if MoveData.Moves[i] and MoveData.Moves[i].name == name then
+            return MoveData.Moves[i]
+        end
+    end
+    error(string.format("Move \"%s\" not found", name))
+end
+
+local function testContactFlag()
+    for _, name in ipairs({ "Crabhammer", "Anchor Shot", "Tackle" }) do
+        assert(findMoveByName(name).iscontact == true, string.format("%s should be a contact move", name))
+    end
+    for _, name in ipairs({ "Surf", "Ember" }) do
+        assert(findMoveByName(name).iscontact == false, string.format("%s should not be a contact move", name))
+    end
+    assert(findMoveByName("Mach Punch").punchingMove == true, "Mach Punch should be a punching move")
+    assert(findMoveByName("Bite").bitingMove == true, "Bite should be a biting move")
+    assert(findMoveByName("Water Pulse").pulseMove == true, "Water Pulse should be a pulse move")
+    assert(findMoveByName("Hyper Voice").soundMove == true, "Hyper Voice should be a sound move")
+    assert(findMoveByName("Slash").slicingMove == true, "Slash should be a slicing move")
+    assert(findMoveByName("Tackle").punchingMove == false, "Tackle should not be a punching move")
+    return true
+end
+
 function MoveDataTests.run()
     Utils.printDebug("[TEST] Running move data tests")
     local tests = Roguemon.Tests
@@ -124,6 +152,7 @@ function MoveDataTests.run()
         tests.runTest("parse move data", testParseMoveData),
         tests.runTest("get move count", testGetTotal),
         tests.runTest("build move data", testBuildMoves),
+        tests.runTest("move contact and synergy flags", testContactFlag),
     }
 
     local allPassed = true

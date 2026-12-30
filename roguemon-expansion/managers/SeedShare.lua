@@ -4,7 +4,13 @@
 -- same run. Reached from ManualSeedScreen.
 --
 -- Reproducibility note: the randomizer seeds java.util.Random, which is
--- deterministic across OS and JVM. What actually pins the output is
+-- deterministic across OS and JVM, but that alone is not enough: any RNG
+-- choice made while iterating a hash set or map whose order rests on identity
+-- hash codes changes with the Java version. Randomizers up to v2.3.3-beta.3 had one
+-- (forms shared a hash code), so their codes only reproduce on the same Java
+-- build. A new randomizer change must keep RNG-consuming iteration in a fixed
+-- order; the check is the same seed on Java 8, 21 and 25 giving identical
+-- ROMs. What actually pins the output is
 -- (seed, ascension, type, randomizer JAR + .rnqs presets, base ROM). The
 -- extension version is a proxy for "same JAR + presets", and the config schema
 -- stamp is a proxy for "same base ROM build". Platform is embedded for

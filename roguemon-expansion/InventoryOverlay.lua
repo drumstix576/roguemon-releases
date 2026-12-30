@@ -14,6 +14,9 @@ local IMAGE_SIZE_SMALL = 20
 local IMAGE_GAP_SMALL = 18
 local ORIGIN_X = 0
 local ORIGIN_Y = 0
+-- Counts on the icons: opaque black, or half-alpha black with translucent prizes.
+local QUANTITY_COLOR = 0xFF000000
+local QUANTITY_COLOR_TRANSLUCENT = 0x80000000
 
 local function getImageSize()
     if Options and Options["Display small prizes"] then
@@ -27,6 +30,29 @@ local function getImageGap()
         return IMAGE_GAP_SMALL
     end
     return IMAGE_GAP_LARGE
+end
+
+-- BizHawk's drawImage has no opacity setting, so translucent prizes draw the
+-- 50% copies in roguemon_images/translucent/ (release/tools/make-translucent-icons.py).
+local function isTranslucent()
+    return Options and Options["Display translucent prizes"] == true
+end
+
+local function getImagesDir(translucent)
+    if translucent then
+        return Roguemon.Paths.IMAGES_DIRECTORY .. "translucent" .. FileManager.slash
+    end
+    return Roguemon.Paths.IMAGES_DIRECTORY
+end
+
+-- The cursor in the overlay's coordinates, as Input reads it for clicks.
+local function getMousePosition()
+    local mouse = input.getmouse()
+    return mouse["X"], mouse["Y"] + Constants.SCREEN.UP_GAP
+end
+
+local function isInside(x, y, boxX, boxY, size)
+    return x >= boxX and x < boxX + size and y >= boxY and y < boxY + size
 end
 
 local function isBattleActive()
@@ -106,14 +132,15 @@ local function openInventoryScreen()
     Program.changeScreenView(Roguemon.Screens.SpecialRedeemScreen)
 end
 
-local function drawEntry(entry, index, screen)
+local function drawEntry(entry, index, screen, translucent)
     local size = getImageSize()
     if entry.renderOverlayIcon then
         entry:renderOverlayIcon({
             x = entry.x,
             y = entry.y,
             size = size,
-            imagesDir = Roguemon.Paths.IMAGES_DIRECTORY,
+            imagesDir = getImagesDir(translucent),
+            quantityColor = translucent and QUANTITY_COLOR_TRANSLUCENT or QUANTITY_COLOR,
         })
     end
 
@@ -175,10 +202,23 @@ function self.draw()
 
     local x = ORIGIN_X
     local gap = getImageGap()
+    local size = getImageSize()
+    local translucent = isTranslucent()
+    local mouseX, mouseY
+    if translucent then
+        mouseX, mouseY = getMousePosition()
+    end
+    -- The first icon under the cursor shows at full opacity so it can be read.
+    local hovered = false
     for i, entry in ipairs(self.cachedEntries or {}) do
         entry.x = x
         entry.y = ORIGIN_Y
-        drawEntry(entry, i, screen)
+        local opaque = not translucent
+        if translucent and not hovered and isInside(mouseX, mouseY, entry.x, entry.y, size) then
+            opaque = true
+            hovered = true
+        end
+        drawEntry(entry, i, screen, not opaque)
         x = x + gap
     end
 end

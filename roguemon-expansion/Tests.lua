@@ -3,6 +3,7 @@ local TEST_MODULES = {
     "Program",
     "PokemonData",
     "Battle",
+    "BattlerParty",
     "Ability",
     "MoveData",
     "MiscData",
@@ -18,6 +19,7 @@ local TEST_MODULES = {
     "OverrideManager",
     "SegmentManager",
     "SegmentUI",
+    "SegmentProgressScreen",
     "ReminderManager",
     "ItemManager",
     "PrizeManager",
@@ -33,6 +35,11 @@ local TEST_MODULES = {
     "Pickle",
     "Leaderboard",
     "UpdateChecker",
+    "PrizeQueueScreen",
+    "BallMaster",
+    "InventoryOverlay",
+    "BallMasterScreen",
+    "BugReport",
 }
 
 -- Wrap a test function so that asserts inside it (and inside functions it calls)

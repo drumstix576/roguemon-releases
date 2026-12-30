@@ -48,12 +48,15 @@ local function applyBoosterShotToMove(move, mode)
 end
 
 -- Moves whose type changes based on held item category
--- (Judgment/Plates, Techno Blast/Drives, Multi-Attack/Memories)
-local ITEM_TYPE_MOVE_EFFECTS = {
-    [449] = 91,   -- Judgment    → HOLD_EFFECT_PLATE
-    [546] = 95,   -- Techno Blast → HOLD_EFFECT_DRIVE
-    [672] = 115,  -- Multi-Attack → HOLD_EFFECT_MEMORY
-}
+-- (Judgment/Plates, Techno Blast/Drives, Multi-Attack/Memories). The hold
+-- effects come from the ROM config, so the table is built once it has loaded.
+local function itemTypeMoveEffects()
+    return {
+        [449] = GameSettings.holdEffectPlate,   -- Judgment
+        [546] = GameSettings.holdEffectDrive,   -- Techno Blast
+        [672] = GameSettings.holdEffectMemory,  -- Multi-Attack
+    }
+end
 
 local function applyItemTypeOverrides(data)
     local ItemGrantedType = Roguemon.Core.MiscData.ItemGrantedType
@@ -63,8 +66,9 @@ local function applyItemTypeOverrides(data)
     local itemInfo = ItemGrantedType[pokemon.heldItem]
     if not itemInfo then return false end
     local changed = false
+    local effects = itemTypeMoveEffects()
     for _, move in ipairs(data.m.moves or {}) do
-        local requiredHE = ITEM_TYPE_MOVE_EFFECTS[move.id]
+        local requiredHE = effects[move.id]
         if requiredHE and requiredHE == itemInfo.holdEffect then
             move.type = itemInfo.type
             changed = true
@@ -264,7 +268,7 @@ local function applyDynamicMoveOverrides(data)
     return changed
 end
 
-function self.buildTrackerScreenDisplay(...)
+local function buildTrackerScreenDisplay(...)
     local data = baseBuildTrackerScreenDisplay(...)
     if not data then return data end
 
@@ -398,6 +402,24 @@ function self.buildTrackerScreenDisplay(...)
     end
 
     return data
+end
+
+-- The last display built in battle, by view. It is shown again while the
+-- battle AI is thinking (Battle.isAiThinking), since a display built then would
+-- read the battlers the AI is trying out.
+local lastBattleDisplay = {}
+
+function self.buildTrackerScreenDisplay(forceView)
+    local key = string.format("%s/%s/%s", tostring(forceView), tostring(Battle.isViewingOwn), tostring(Battle.isViewingLeft))
+    if not Battle.inActiveBattle() then
+        lastBattleDisplay = {}
+        return buildTrackerScreenDisplay(forceView)
+    end
+    if Roguemon.Core.Battle.isAiThinking() and lastBattleDisplay[key] then
+        return lastBattleDisplay[key]
+    end
+    lastBattleDisplay[key] = buildTrackerScreenDisplay(forceView)
+    return lastBattleDisplay[key]
 end
 
 function self.buildPokemonLogDisplay(...)

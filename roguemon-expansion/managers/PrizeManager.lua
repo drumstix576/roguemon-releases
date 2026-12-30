@@ -15,20 +15,6 @@ local self = {
 local LIST_END = 0xFFFF
 local PRIZE_OPTIONS = 3
 local PRIZE_QUEUE_MAX = 8
-local PRIZE_TASK_SELECT = 0
-local PRIZE_TASK_CHOICE = 1
-local PRIZE_TASK_HYPER = 2
-local PRIZE_TASK_ARMOR = 3
-local PRIZE_TASK_BOOSTER_MODE = 4
-local PRIZE_TASK_BOOSTER_MOVE = 5
-local PRIZE_TASK_REROLL = 6
-local PRIZE_TASK_INVESTMENT = 7
-local PRIZE_TASK_TERA_TYPE = 8
-local PRIZE_TASK_MINT_BOOST = 9
-local PRIZE_TASK_MINT_NERF = 10
-local PRIZE_TASK_ROGUESTONE = 11
-local PRIZE_TASK_CLAIRVOYANCE = 12
-local PRIZE_TASK_EV_RESET = 13
 local PRIZE_FLAG_PENDING_ANY = 0x01
 local PRIZE_FLAG_PENDING_RESULT = 0x02
 local PRIZE_FLAG_REJECTED = 0x04
@@ -36,22 +22,40 @@ local PRIZE_NONE = 0
 local PRIZE_FLOW_IDLE = 0
 local SEGMENT_INVALID_ID = 0xFF
 
-self.Tasks = {
-    SELECT = PRIZE_TASK_SELECT,
-    CHOICE = PRIZE_TASK_CHOICE,
-    HYPER = PRIZE_TASK_HYPER,
-    ARMOR = PRIZE_TASK_ARMOR,
-    BOOSTER_MODE = PRIZE_TASK_BOOSTER_MODE,
-    BOOSTER_MOVE = PRIZE_TASK_BOOSTER_MOVE,
-    REROLL = PRIZE_TASK_REROLL,
-    INVESTMENT = PRIZE_TASK_INVESTMENT,
-    TERA_TYPE = PRIZE_TASK_TERA_TYPE,
-    MINT_BOOST = PRIZE_TASK_MINT_BOOST,
-    MINT_NERF = PRIZE_TASK_MINT_NERF,
-    ROGUESTONE = PRIZE_TASK_ROGUESTONE,
-    CLAIRVOYANCE = PRIZE_TASK_CLAIRVOYANCE,
-    EV_RESET = PRIZE_TASK_EV_RESET,
+-- Prize task ids come from the ROM (enum RoguemonPrizeTaskId, published as
+-- GameSettings.prizeTask*Id), read on each access: GameSettings is filled after
+-- this file loads. An unknown name, or a read before the ROM config is loaded,
+-- is an error.
+local TASK_ID_FIELDS = {
+    SELECT = "prizeTaskSelectId",
+    CHOICE = "prizeTaskChoiceId",
+    HYPER = "prizeTaskHyperId",
+    ARMOR = "prizeTaskArmorId",
+    BOOSTER_MODE = "prizeTaskBoosterModeId",
+    BOOSTER_MOVE = "prizeTaskBoosterMoveId",
+    REROLL = "prizeTaskRerollId",
+    INVESTMENT = "prizeTaskInvestmentId",
+    TERA_TYPE = "prizeTaskTeraTypeId",
+    MINT_BOOST = "prizeTaskMintBoostId",
+    MINT_NERF = "prizeTaskMintNerfId",
+    ROGUESTONE = "prizeTaskRoguestoneId",
+    CLAIRVOYANCE = "prizeTaskClairvoyanceId",
+    EV_RESET = "prizeTaskEvResetId",
 }
+
+self.Tasks = setmetatable({}, {
+    __index = function(_, name)
+        local field = TASK_ID_FIELDS[name]
+        if field == nil then
+            error("unknown prize task " .. tostring(name))
+        end
+        local id = GameSettings[field]
+        if id == nil then
+            error("GameSettings." .. field .. " is not loaded")
+        end
+        return id
+    end,
+})
 
 function self.isFlowIdle(state)
     -- When no state is provided, do a fresh memory read.
@@ -298,8 +302,8 @@ function self.loadPrizeModules()
     self.prizeModulesLoaded = true
     self.PrizeModules = {}
     self.taskScreens = {}
-    registerTaskScreen(self, PRIZE_TASK_SELECT, "RewardScreen")
-    registerTaskScreen(self, PRIZE_TASK_CHOICE, "PrizeChoiceScreen")
+    registerTaskScreen(self, self.Tasks.SELECT, "RewardScreen")
+    registerTaskScreen(self, self.Tasks.CHOICE, "PrizeChoiceScreen")
 
     local baseDir = Roguemon.extensionDir .. "prizes" .. FileManager.slash
     local moduleNames = { "ArmorPlating", "BoosterShot", "HyperTraining", "NatureMint", "AncestralGift", "PotionInvestment", "Roguestone", "TeraOrb", "Clairvoyance", "EvBoostItem", "EvReset" }
@@ -602,18 +606,19 @@ function self.handleQueueScreen(newState, prevState)
     end
 
     local function isQueueScreenTask(taskId)
-        return taskId == PRIZE_TASK_SELECT
-            or taskId == PRIZE_TASK_CHOICE
-            or taskId == PRIZE_TASK_ARMOR
-            or taskId == PRIZE_TASK_BOOSTER_MODE
-            or taskId == PRIZE_TASK_BOOSTER_MOVE
-            or taskId == PRIZE_TASK_HYPER
-            or taskId == PRIZE_TASK_INVESTMENT
-            or taskId == PRIZE_TASK_TERA_TYPE
-            or taskId == PRIZE_TASK_MINT_BOOST
-            or taskId == PRIZE_TASK_MINT_NERF
-            or taskId == PRIZE_TASK_ROGUESTONE
-            or taskId == PRIZE_TASK_CLAIRVOYANCE
+        return taskId == self.Tasks.SELECT
+            or taskId == self.Tasks.CHOICE
+            or taskId == self.Tasks.ARMOR
+            or taskId == self.Tasks.BOOSTER_MODE
+            or taskId == self.Tasks.BOOSTER_MOVE
+            or taskId == self.Tasks.HYPER
+            or taskId == self.Tasks.INVESTMENT
+            or taskId == self.Tasks.TERA_TYPE
+            or taskId == self.Tasks.MINT_BOOST
+            or taskId == self.Tasks.MINT_NERF
+            or taskId == self.Tasks.ROGUESTONE
+            or taskId == self.Tasks.CLAIRVOYANCE
+            or taskId == self.Tasks.EV_RESET
     end
 
     local function getTaskId(state)
@@ -647,6 +652,7 @@ function self.handleQueueScreen(newState, prevState)
             or Program.currentScreen == Roguemon.Screens.NatureMintNerfScreen
             or Program.currentScreen == Roguemon.Screens.CurseOverviewScreen
             or Program.currentScreen == Roguemon.Screens.ClairvoyanceSwapScreen
+            or Program.currentScreen == Roguemon.Screens.EvResetScreen
         then
             if Roguemon.TrackerDataManager.isChecklistActive() then
                 Roguemon.Screens.ChecklistScreen.show()
@@ -945,7 +951,7 @@ function self.offerPrizeOptions(prizeId)
     Memory.writebyte(base + offsets.queueHead, 0)
     Memory.writebyte(base + offsets.queueTail, 1)
     Memory.writebyte(base + offsets.queueCount, 1)
-    Memory.writebyte(base + offsets.queueTasks, PRIZE_TASK_SELECT)
+    Memory.writebyte(base + offsets.queueTasks, self.Tasks.SELECT)
 
     Memory.writebyte(base + offsets.pendingTaskId, 0)
     Memory.writebyte(base + offsets.pendingTaskValueU8, 0)
@@ -1154,8 +1160,8 @@ function self.submitPrizeSelection(prizeId)
         return false
     end
 
-    local taskId = state.queueTasks[(state.queueHead or 0) + 1] or PRIZE_TASK_SELECT
-    if taskId ~= PRIZE_TASK_SELECT then
+    local taskId = state.queueTasks[(state.queueHead or 0) + 1] or self.Tasks.SELECT
+    if taskId ~= self.Tasks.SELECT then
         Utils.printDebug("[WARN] PrizeManager: ignoring selection; head task %s", tostring(taskId))
         return false
     end
@@ -1172,12 +1178,12 @@ function self.submitChoiceSelection(itemId)
         Utils.printDebug("[WARN] PrizeManager: no pending choice task")
         return false
     end
-    local taskId = state.queueTasks[(state.queueHead or 0) + 1] or PRIZE_TASK_CHOICE
-    if taskId ~= PRIZE_TASK_CHOICE then
+    local taskId = state.queueTasks[(state.queueHead or 0) + 1] or self.Tasks.CHOICE
+    if taskId ~= self.Tasks.CHOICE then
         Utils.printDebug("[WARN] PrizeManager: ignoring choice; head task %s", tostring(taskId))
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_CHOICE, 0, itemId)
+    return self.setPendingResult(self.Tasks.CHOICE, 0, itemId)
 end
 
 function self.submitHyperTrainingStat(statId)
@@ -1185,7 +1191,7 @@ function self.submitHyperTrainingStat(statId)
         Utils.printDebug("[WARN] PrizeManager: invalid hyper training stat")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_HYPER, statId, 0)
+    return self.setPendingResult(self.Tasks.HYPER, statId, 0)
 end
 
 function self.submitEvReset(mask)
@@ -1193,7 +1199,7 @@ function self.submitEvReset(mask)
         Utils.printDebug("[WARN] PrizeManager: invalid EV reset mask")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_EV_RESET, mask, 0)
+    return self.setPendingResult(self.Tasks.EV_RESET, mask, 0)
 end
 
 function self.submitArmorPlatingMode(mode)
@@ -1201,7 +1207,7 @@ function self.submitArmorPlatingMode(mode)
         Utils.printDebug("[WARN] PrizeManager: invalid armor plating mode")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_ARMOR, mode, 0)
+    return self.setPendingResult(self.Tasks.ARMOR, mode, 0)
 end
 
 function self.submitBoosterShotMode(mode)
@@ -1209,7 +1215,7 @@ function self.submitBoosterShotMode(mode)
         Utils.printDebug("[WARN] PrizeManager: invalid booster shot mode")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_BOOSTER_MODE, mode, 0)
+    return self.setPendingResult(self.Tasks.BOOSTER_MODE, mode, 0)
 end
 
 function self.submitBoosterShotMove(moveId)
@@ -1217,11 +1223,11 @@ function self.submitBoosterShotMove(moveId)
         Utils.printDebug("[WARN] PrizeManager: invalid booster shot move")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_BOOSTER_MOVE, 0, moveId)
+    return self.setPendingResult(self.Tasks.BOOSTER_MOVE, 0, moveId)
 end
 
 function self.requestBoosterShotModeChange()
-    return self.setPendingResult(PRIZE_TASK_BOOSTER_MODE, 0xFF, 0)
+    return self.setPendingResult(self.Tasks.BOOSTER_MODE, 0xFF, 0)
 end
 
 function self.submitTeraOrbType(typeId)
@@ -1229,7 +1235,7 @@ function self.submitTeraOrbType(typeId)
         Utils.printDebug("[WARN] PrizeManager: invalid tera orb type")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_TERA_TYPE, typeId, 0)
+    return self.setPendingResult(self.Tasks.TERA_TYPE, typeId, 0)
 end
 
 function self.submitNatureMintBoost(statId)
@@ -1237,7 +1243,7 @@ function self.submitNatureMintBoost(statId)
         Utils.printDebug("[WARN] PrizeManager: invalid nature mint boost stat")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_MINT_BOOST, statId, 0)
+    return self.setPendingResult(self.Tasks.MINT_BOOST, statId, 0)
 end
 
 function self.submitNatureMintNerf(statId)
@@ -1245,7 +1251,7 @@ function self.submitNatureMintNerf(statId)
         Utils.printDebug("[WARN] PrizeManager: invalid nature mint nerf stat")
         return false
     end
-    return self.setPendingResult(PRIZE_TASK_MINT_NERF, statId, 0)
+    return self.setPendingResult(self.Tasks.MINT_NERF, statId, 0)
 end
 
 function self.debugPrizeState()
@@ -1356,26 +1362,26 @@ function self.debugPrizeState()
 end
 
 function self.submitRerollRequest()
-    return self.setPendingResult(PRIZE_TASK_REROLL, 0, 0)
+    return self.setPendingResult(self.Tasks.REROLL, 0, 0)
 end
 
 function self.submitPotionInvestmentDecision(accept)
     local value = (accept and 1) or 0
-    return self.setPendingResult(PRIZE_TASK_INVESTMENT, value, 0)
+    return self.setPendingResult(self.Tasks.INVESTMENT, value, 0)
 end
 
 function self.submitRoguestoneDecision(accept)
     local value = (accept and 1) or 0
-    return self.setPendingResult(PRIZE_TASK_ROGUESTONE, value, 0)
+    return self.setPendingResult(self.Tasks.ROGUESTONE, value, 0)
 end
 
 function self.submitClairvoyanceSwap(indexA, indexB)
     if indexA == nil or indexB == nil then return false end
-    return self.setPendingResult(PRIZE_TASK_CLAIRVOYANCE, indexA, indexB)
+    return self.setPendingResult(self.Tasks.CLAIRVOYANCE, indexA, indexB)
 end
 
 function self.submitClairvoyanceSkip()
-    return self.setPendingResult(PRIZE_TASK_CLAIRVOYANCE, 0xFF, 0)
+    return self.setPendingResult(self.Tasks.CLAIRVOYANCE, 0xFF, 0)
 end
 
 function self.getQueueHead(state)

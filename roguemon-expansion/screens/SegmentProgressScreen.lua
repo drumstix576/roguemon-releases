@@ -11,6 +11,8 @@ local self = {
     cachedMapHeight = 1,
     trainerCount = 0,
     itemCount = 0,
+    pokemonTotal = 0,
+    pokemonMandatory = 0,
     _rebuildCounter = 0,
 }
 
@@ -75,8 +77,17 @@ local PAGE_BTN_W = 12
 local PAGE_BTN_H = 11
 local PAGE_BTN_GAP = 2
 local BOTTOM_BAR_HEIGHT = 14
-local AVAILABLE_HEIGHT = Constants.SCREEN.HEIGHT - (Constants.SCREEN.MARGIN * 2) - TOP_ROW_Y - BOTTOM_BAR_HEIGHT
+-- The remaining-Pokemon count sits one line above the bottom bar, where the
+-- Back button leaves no room for it.
+local POKEMON_LINE_HEIGHT = 11
+local AVAILABLE_HEIGHT = Constants.SCREEN.HEIGHT - (Constants.SCREEN.MARGIN * 2) - TOP_ROW_Y - BOTTOM_BAR_HEIGHT - POKEMON_LINE_HEIGHT
 local ROW_WIDTH = 132
+-- A trainer's party shows as a Poke Ball per Pokemon, 1px apart, in a column
+-- just past the widest name ("RAY & TYRA*", 11-59px into the row). Six take
+-- 47px: from 60px they end at 106, beside the direction arrow, whose first lit
+-- column is 107.
+local PARTY_BALLS_X = 60
+local PARTY_BALL_STEP = 8
 
 local MAX_ROW_BUTTONS = 12
 
@@ -110,6 +121,20 @@ local SPARKLE_IMAGE = {
     { 0, 0, 0, 1, 0, 0, 0 },
     { 0, 0, 0, 1, 0, 0, 0 },
 }
+
+-- Poke Ball (7x7), one per party Pokemon, copied from the vanilla game's ball
+-- pixel for pixel: 1=outline, 2=highlight, 3=light red, 4=dark red, 5=grey
+-- band, 6=beige bottom.
+local PARTY_BALL_IMAGE = {
+    { 0, 0, 1, 1, 1, 0, 0 },
+    { 0, 1, 2, 3, 4, 1, 0 },
+    { 1, 3, 3, 3, 4, 4, 1 },
+    { 1, 5, 5, 5, 1, 1, 1 },
+    { 1, 2, 2, 6, 6, 6, 1 },
+    { 0, 1, 6, 6, 6, 1, 0 },
+    { 0, 0, 1, 1, 1, 0, 0 },
+}
+local PARTY_BALL_COLORS = { 0xFF4A425A, 0xFFFFFFFF, 0xFFF79473, 0xFFDE6B5A, 0xFF84848C, 0xFFD6CEBD }
 
 -- Trainer icon pixel art (7x9) — uses 1=border, 2=fill for theme-aware rendering
 local TRAINER_IMAGE = {
@@ -209,8 +234,14 @@ end
 
 local function readTrainerName(trainerId)
     local trainerSize = GameSettings.sizeofTrainer
-    local nameAddr = GameSettings.gTrainers + (trainerId * trainerSize) + 0x17
+    -- struct Trainer's name offset comes from RoguemonConfig; never hardcode it.
+    local nameAddr = GameSettings.gTrainers + (trainerId * trainerSize) + GameSettings.offsetTrainerName
     return Utils.readString(nameAddr) or "?"
+end
+
+-- partySize is the u8 at offsetTrainerPartySize in struct Trainer.
+local function readTrainerPartySize(trainerId)
+    return Memory.readbyte(GameSettings.gTrainers + (trainerId * GameSettings.sizeofTrainer) + GameSettings.offsetTrainerPartySize)
 end
 
 -- Heavy rebuild: reads item flags, trainer defeated state, and trainer names from ROM.
@@ -241,18 +272,35 @@ function self.rebuildEntries()
         iCount = #(self.SegmentManager.getRemainingItems())
     end
 
-    -- Collect undefeated trainers, combining rival variants
-    if showTrainers then
-        local undefeatedTrainers = self.SegmentManager.getUndefeatedTrainers()
-        local rivalSeen = false
-        for _, info in ipairs(undefeatedTrainers) do
-            local isRival = TrainerData and TrainerData.isRival and TrainerData.isRival(info.id)
-            if isRival then
-                if rivalSeen then
-                    goto continueTrainer
-                end
-                rivalSeen = true
+    -- Collect undefeated trainers, combining rival variants. The combined rival
+    -- counts at the largest party among its variants: which one the player
+    -- meets depends on their starter, which is not read here.
+    local undefeatedTrainers = self.SegmentManager.getUndefeatedTrainers()
+    local isRivalOf = {}
+    local rivalPartySize = 0
+    for _, info in ipairs(undefeatedTrainers) do
+        isRivalOf[info.id] = TrainerData and TrainerData.isRival and TrainerData.isRival(info.id)
+        if isRivalOf[info.id] then
+            rivalPartySize = math.max(rivalPartySize, readTrainerPartySize(info.id))
+        end
+    end
+    local pokemonTotal = 0
+    local pokemonMandatory = 0
+    local rivalSeen = false
+    for _, info in ipairs(undefeatedTrainers) do
+        local isRival = isRivalOf[info.id]
+        if isRival then
+            if rivalSeen then
+                goto continueTrainer
             end
+            rivalSeen = true
+        end
+        local partySize = isRival and rivalPartySize or readTrainerPartySize(info.id)
+        pokemonTotal = pokemonTotal + partySize
+        if info.mandatory then
+            pokemonMandatory = pokemonMandatory + partySize
+        end
+        if showTrainers then
             local loc = pickLocation(TrainerLocations[info.id])
             local layout = loc and loc.layout or 0
             local name = isRival and "Rival" or readTrainerName(info.id)
@@ -261,31 +309,22 @@ function self.rebuildEntries()
                 trainerId = info.id,
                 mandatory = info.mandatory,
                 name = name,
+                partySize = partySize,
                 layout = layout,
                 x = loc and loc.x,
                 y = loc and loc.y,
                 places = locationsOn(TrainerLocations[info.id], layout),
                 floor = (loc and loc.floor) or FloorsByLayout[layout] or "",
             }
-            tCount = tCount + 1
-            ::continueTrainer::
         end
-    else
-        local undefeatedTrainers = self.SegmentManager.getUndefeatedTrainers()
-        local rivalSeen = false
-        for _, info in ipairs(undefeatedTrainers) do
-            local isRival = TrainerData and TrainerData.isRival and TrainerData.isRival(info.id)
-            if isRival then
-                if rivalSeen then goto skipCount end
-                rivalSeen = true
-            end
-            tCount = tCount + 1
-            ::skipCount::
-        end
+        tCount = tCount + 1
+        ::continueTrainer::
     end
 
     self.trainerCount = tCount
     self.itemCount = iCount
+    self.pokemonTotal = pokemonTotal
+    self.pokemonMandatory = pokemonMandatory
 
     -- Assign stable order index and floor sort key
     for i, entry in ipairs(allEntries) do
@@ -505,6 +544,15 @@ local function drawLabel(entry, x, y, maxWidth, shadowcolor)
     Drawing.drawText(x, y, text, Theme.COLORS["Default text"], shadowcolor)
 end
 
+local function drawPartyBalls(x, y, entry)
+    if entry.kind ~= "trainer" then
+        return
+    end
+    for i = 0, entry.partySize - 1 do
+        Drawing.drawImageAsPixels(PARTY_BALL_IMAGE, x + i * PARTY_BALL_STEP, y, PARTY_BALL_COLORS)
+    end
+end
+
 local function drawCheckbox(x, y, checked, shadowcolor)
     local border = Theme.COLORS["Default text"]
     local fill = Theme.COLORS["Upper box background"]
@@ -570,6 +618,7 @@ function self.drawScreen()
     for i, entry in ipairs(pageEntries) do
         drawIcon(entry, baseX, y + 1)
         drawLabel(entry, labelX, y, indicatorX - labelX - 2, canvas.shadow)
+        drawPartyBalls(baseX + PARTY_BALLS_X, y + 2, entry)
         drawDirectionArrow(indicatorX, y + 1, entry, arrowColor)
         drawSignalBars(barsX, y, entry, canvas.shadow)
         -- Wire up clickable row for trainers
@@ -593,8 +642,13 @@ function self.drawScreen()
         end
     end
 
-    -- Draw filter checkboxes in bottom bar (same row as Back button)
+    -- Draw filter checkboxes in bottom bar (same row as Back button), and the
+    -- remaining Pokemon one line above, its P at the Trainers checkbox's left edge.
     local bottomY = Constants.SCREEN.HEIGHT - Constants.SCREEN.MARGIN - BOTTOM_BAR_HEIGHT + 3
+    if self.pokemonTotal > 0 then
+        local pokemonLabel = string.format("Pokemon: %d total, %d mand.", self.pokemonTotal, self.pokemonMandatory)
+        Drawing.drawText(baseX, bottomY - 1 - POKEMON_LINE_HEIGHT, pokemonLabel, Theme.COLORS["Default text"], canvas.shadow)
+    end
     local trainerLabel = string.format("Trainers:%d", self.trainerCount)
     local itemLabel = string.format("Items:%d", self.itemCount)
     drawCheckbox(baseX, bottomY, showTrainers, canvas.shadow)

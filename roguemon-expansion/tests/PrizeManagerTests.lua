@@ -580,7 +580,7 @@ local function testOfferPrizeQueuesSelection()
     local state = pm.readPrizeState()
     assert(state and state.queueCount == 1, string.format("Expected queueCount 1, got %s", tostring(state and state.queueCount)))
     local headIdx = (state.queueHead or 0) + 1
-    assert(state.queueTasks[headIdx] == 0, "Expected SELECT task in queue")
+    assert(state.queueTasks[headIdx] == Roguemon.PrizeManager.Tasks.SELECT, "Expected SELECT task in queue")
     assert(state.currentPrizeIds[1] == def.id, "Expected Potion x3 as current prize option")
 
     return true
@@ -681,7 +681,7 @@ local function testRejectOwnedPrize()
                 pm.debugPrizeState()
             else
                 local headIdx = (state.queueHead or 0) + 1
-                if state.queueTasks[headIdx] ~= 0 then
+                if state.queueTasks[headIdx] ~= Roguemon.PrizeManager.Tasks.SELECT then
                     Utils.printDebug("[WARN] Test reject owned prize failed (deferred): expected SELECT task at head")
                     pm.debugPrizeState()
                 end

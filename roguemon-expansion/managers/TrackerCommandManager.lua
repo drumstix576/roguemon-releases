@@ -148,12 +148,16 @@ function self.purgeShopStaging()
     return self.enqueueCommand(self.Commands.SHOP_STAGE_PURGE, 0, 0, 0, true)
 end
 
--- End the run on the leaderboard only (the log-view DQ). The ROM publishes a
+-- End the run on the leaderboard only (every DQ). The ROM publishes a
 -- terminal LOSS for the chosen mon, or the lead slot if no pivot is locked
--- yet, and marks the run ended. Idempotent ROM-side; dedup so a repeat request
+-- yet, signs `reason` into it, and marks the run ended. `reason` is a key of
+-- LeaderboardBeacon.TERMINATE_REASON_CODES; api and battle_retry also bump the
+-- ROM's saved API counter. Idempotent ROM-side; dedup so a repeat request
 -- while one is queued is a no-op.
-function self.endRunOnLeaderboard()
-    return self.enqueueCommand(self.Commands.END_RUN_LEADERBOARD, 0, 0, 0, true)
+function self.endRunOnLeaderboard(reason)
+    local code = Roguemon.Leaderboard.LeaderboardBeacon.TERMINATE_REASON_CODES[reason]
+    assert(code ~= nil, "[Leaderboard] Unknown terminate reason " .. tostring(reason))
+    return self.enqueueCommand(self.Commands.END_RUN_LEADERBOARD, code, 0, 0, true)
 end
 
 -- Ask the ROM what items sit on a segment's maps and what prizes it offers, for

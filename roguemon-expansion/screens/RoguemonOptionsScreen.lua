@@ -189,6 +189,9 @@ function self.drawScreen()
     -- width with a tight 2px margin. Edit Stats was removed from the UI (still
     -- reachable via Roguemon.StatsEditor from the Lua console).
     self.Buttons.ManualSeed.box = { canvas.x + 2, separatorY + 5, canvas.w - 4, 13 }
+    -- Report a Bug sits under Manual Seed and stops short of the Back arrow in
+    -- the bottom-right corner, one pixel clear of the window's bottom border.
+    self.Buttons.ReportBug.box = { canvas.x + 2, separatorY + 20, canvas.w - 24, 13 }
 
     self.drawButtons(suppressButtons, self.Buttons)
 end
@@ -201,6 +204,19 @@ self.Buttons = {
         box = { 0, 0, 90, 13 },
         onClick = function()
             Program.changeScreenView(Roguemon.Screens.ManualSeedScreen)
+        end,
+        boxColors = { "Upper box border" },
+        textColor = "Default text",
+    },
+    -- Saves states from the freeze and before it, with the recent log, for a
+    -- player to send in. Reachable mid-battle: the tracker keeps running when
+    -- the game freezes.
+    ReportBug = {
+        type = Constants.ButtonTypes.FULL_BORDER,
+        getText = function() return "Report a Bug" end,
+        box = { 0, 0, 90, 13 },
+        onClick = function()
+            Roguemon.BugReportManager.writeAndShow()
         end,
         boxColors = { "Upper box border" },
         textColor = "Default text",

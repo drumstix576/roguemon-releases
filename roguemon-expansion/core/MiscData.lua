@@ -45,9 +45,10 @@ end
 
 function self.resetTMHMItems()
     local tmStartIdx = GameSettings.TMItemStartIndex
-    local tmEndIdx = tmStartIdx + GameSettings.tmCount
+    local tmEndIdx = tmStartIdx + GameSettings.tmCount - 1
 
     MiscData.TMs = {}
+    MiscData.HMs = {}
     for i = tmStartIdx, tmEndIdx do
         MiscData.TMs[i] = {
             icon = "tiny-tm",
@@ -56,7 +57,7 @@ function self.resetTMHMItems()
     end
 
     local hmStartIdx = tmEndIdx + 1
-    local hmEndIdx = hmStartIdx + GameSettings.hmCount
+    local hmEndIdx = hmStartIdx + GameSettings.hmCount - 1
     for i = hmStartIdx, hmEndIdx do
         MiscData.HMs[i] = {
             icon = "tiny-tm",
@@ -101,11 +102,22 @@ function self.buildData()
     Resources.Game.ItemNames = itemNames
     MiscData.Items = itemNames
 
+    -- The Poke Balls are the items in the ROM's ball pocket; the core lists the
+    -- vanilla ids 1-12. buf starts at item byte 1, hence the - 1.
+    local readByte = Roguemon.LoaderUtils.readers(buf)
+    MiscData.PokeBalls = {}
+    for itemId = 1, itemsCount - 1 do
+        local flags = readByte(buf, itemId * itemSize + GameSettings.offsetItemPocket - 1)
+        if Utils.getbits(flags, 3, 5) == GameSettings.itemPocketPokeBalls then
+            MiscData.PokeBalls[itemId] = true
+        end
+    end
+
     -- Build held-item → type mapping for item-dependent move types
     -- (Judgment/Plates, Techno Blast/Drives, Multi-Attack/Memories)
-    local HOLD_EFFECT_PLATE  = 91
-    local HOLD_EFFECT_DRIVE  = 95
-    local HOLD_EFFECT_MEMORY = 115
+    local HOLD_EFFECT_PLATE  = GameSettings.holdEffectPlate
+    local HOLD_EFFECT_DRIVE  = GameSettings.holdEffectDrive
+    local HOLD_EFFECT_MEMORY = GameSettings.holdEffectMemory
     local SECONDARY_ID_OFFSET = 4  -- offsetof(struct Item, secondaryId)
 
     self.ItemGrantedType = {}

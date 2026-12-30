@@ -426,7 +426,8 @@ local function testLinkedForms()
     -- pass having run; the ROM under test must be a randomized Roguemon ROM.
     local knownPairs = {
         { head = 778,  tail = 1206 },   -- Mimikyu Disguised/Busted
-        { head = 681,  tail = 1156 },   -- Aegislash Shield/Blade
+        { head = 681,  tail = 1156 },   -- Aegislash base/Blade
+        { head = 681,  tail = 1573 },   -- Aegislash base/Shield
         { head = 555,  tail = 1092 },   -- Darmanitan Standard/Zen
         { head = 746,  tail = 1175 },   -- Wishiwashi Solo/School
     }
